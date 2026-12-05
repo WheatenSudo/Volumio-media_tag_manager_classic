@@ -19,6 +19,7 @@ OGG = {'.ogg', '.oga', '.opus'}
 
 OGG_SCAN_BYTES = 512 * 1024
 TEXT_PEEK = 4096
+MAX_FRAMES = 5000  # a damaged tag with endless tiny frames must not keep a scan busy
 
 
 def _synchsafe(b):
@@ -63,7 +64,9 @@ def probe_mp3(path):
         header_len = 6 if major == 2 else 10
         has_art = 0
         latin1 = 0
-        while pos + header_len <= end:
+        frames = 0
+        while pos + header_len <= end and frames < MAX_FRAMES:
+            frames += 1
             fh.seek(pos)
             h = fh.read(header_len)
             if len(h) < header_len or h[0] == 0:

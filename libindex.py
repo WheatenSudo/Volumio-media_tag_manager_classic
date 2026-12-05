@@ -16,6 +16,7 @@ The tag values come from tagtool.read_deep (mutagen). Set MTM_TAGTOOL to the pat
 read_deep(path) function to read files differently (used by the tests).
 """
 import importlib.util
+from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 import json
 import os
 import re
@@ -23,6 +24,7 @@ import signal
 import sqlite3
 import sys
 import time
+import traceback
 import unicodedata
 from difflib import SequenceMatcher
 
@@ -49,10 +51,29 @@ VOLUMIO_IMAGE_NAMES = [
 # Volumio is said to ignore folder images above about 1 MB (older versions) or 5 MB (newer ones)
 BIG_IMAGE_MB = {'1': 1000000, '5': 5000000}
 
+# a file that takes longer than this to read (a stalled network share) is skipped and reported
+READ_TIMEOUT = float(os.environ.get('MTM_READ_TIMEOUT', '120'))
+
+# how many files are read at the same time: on a network share most of the time is spent waiting for the NAS
+SCAN_THREADS = max(1, min(16, int(os.environ.get('MTM_SCAN_THREADS', '6'))))
+
 STOP = {'now': False}
 
 
 # ------------------------------------------------------------------ output
+
+def utf8_ok(name):
+    """False for names that are not valid UTF-8 (old NAS files): they cannot be stored in the index."""
+    try:
+        name.encode('utf-8')
+        return True
+    except UnicodeEncodeError:
+        return False
+
+
+def readable(name):
+    return name.encode('utf-8', 'surrogateescape').decode('utf-8', 'replace')
+
 
 def emit(obj):
     sys.stdout.write(json.dumps(obj, ensure_ascii=False) + '\n')
@@ -232,6 +253,10 @@ def init_schema(conn):
       roots TEXT DEFAULT '[]', message TEXT DEFAULT ''
     );
     """)
+    have = {row['name'] for row in conn.execute('PRAGMA table_info(scans)')}
+    for column, kind in (('walk_seconds', 'REAL'), ('read_seconds', 'REAL'), ('threads', 'INTEGER')):
+        if column not in have:
+            conn.execute('ALTER TABLE scans ADD COLUMN %s %s' % (column, kind))
     conn.execute('PRAGMA user_version = %d' % SCHEMA_VERSION)
     conn.commit()
 
@@ -364,7 +389,41 @@ def on_term(signum, frame):
     STOP['now'] = True
 
 
+def failed_row(path, root, size, mtime, message):
+    """A row for a file that could not be read or stored, so it is not tried again and again."""
+    name = os.path.basename(path)
+    row = {c: None for c in TRACK_COLUMNS}
+    for field in TEXT_FIELDS:
+        row[field] = ''
+    row.update(path=path, root=root, folder=os.path.dirname(path), name=name, ext=os.path.splitext(name)[1].lower(), size=size, mtime=mtime,
+               editable=0, scanned_at=time.time(), read_error=str(message)[:300], codec='', id3_version='', latin1_nonascii=0,
+               id3v1_only=0, title_flags='', title_hints='', enc_flags='')
+    return row
+
+
 def scan(req):
+    """Runs the scan; whatever goes wrong is written to the scan record and reported, never just a silent stop."""
+    state = {}
+    try:
+        _scan(req, state)
+    except SystemExit:
+        raise
+    except BaseException as exc:  # noqa: B902 - also errors that are not Exceptions
+        sys.stderr.write(traceback.format_exc())
+        message = '%s: %s' % (type(exc).__name__, exc)
+        conn = state.get('conn')
+        if conn is not None and state.get('scan_id'):
+            try:
+                conn.rollback()
+                conn.execute('UPDATE scans SET finished=?, status=?, message=? WHERE id=?', (time.time(), 'failed', message[:500], state['scan_id']))
+                conn.commit()
+            except Exception:
+                pass
+        emit({'type': 'error', 'message': message})
+        sys.exit(1)
+
+
+def _scan(req, state):
     try:
         os.nice(10)  # a scan must not slow the music down
     except (OSError, AttributeError):
@@ -379,7 +438,9 @@ def scan(req):
     cur = conn.execute('INSERT INTO scans (started, status, roots) VALUES (?,?,?)', (started, 'running', json.dumps(roots)))
     scan_id = cur.lastrowid
     conn.commit()
+    state.update(conn=conn, scan_id=scan_id)
     errors = 0
+    bad_names = []
     skipped_roots, walked_roots = [], []
     found = {}      # path -> (root, size, mtime)
     folder_data = {}  # dir -> (root, audio_count, image entries, insensitive)
@@ -387,6 +448,7 @@ def scan(req):
     last_emit = 0.0
 
     # 1. walk the music folders
+    t_walk = time.time()
     for root in roots:
         if STOP['now']:
             break
@@ -405,11 +467,15 @@ def scan(req):
             if STOP['now']:
                 break
             dirnames[:] = sorted(d for d in dirnames if not d.startswith('.') and d not in SKIP_DIRS)
+            bad_names.extend(os.path.join(dirpath, d) for d in dirnames if not utf8_ok(d))
+            dirnames[:] = [d for d in dirnames if utf8_ok(d)]
             try:
                 audio, images, names = list_dir(dirpath)
             except OSError:
                 errors += 1
                 continue
+            bad_names.extend(os.path.join(dirpath, a[0]) for a in audio if not utf8_ok(a[0]))
+            audio = [a for a in audio if utf8_ok(a[0])]
             if not audio:
                 continue
             if root not in case_cache:
@@ -423,6 +489,8 @@ def scan(req):
                 last_emit = time.time()
                 emit({'type': 'progress', 'phase': 'walk', 'files': len(found)})
 
+    walk_seconds = time.time() - t_walk
+
     # 2. what changed
     existing = {}
     for root in walked_roots:
@@ -435,30 +503,77 @@ def scan(req):
         if full or old is None or old[0] != size or abs((old[1] or 0) - mtime) > 0.001:
             todo.append(path)
     todo.sort()
-    emit({'type': 'progress', 'phase': 'read', 'done': 0, 'total': len(todo), 'files': len(found)})
+    emit({'type': 'progress', 'phase': 'read', 'done': 0, 'total': len(todo), 'files': len(found), 'current': todo[0] if todo else ''})
 
     # 3. forget what is gone
     for i in range(0, len(removed), 500):
         conn.executemany('DELETE FROM tracks WHERE path = ?', [(p,) for p in removed[i:i + 500]])
     conn.commit()
 
-    # 4. read the new and changed files
+    # 4. read the new and changed files, several at a time (the NAS answers one request while the next is being sent)
+    t_read = time.time()
     done = 0
-    for path in todo:
-        if STOP['now']:
-            break
+    abandoned = 0
+    started_at = {}
+
+    def read_file(path):
+        started_at[path] = time.time()
         root, size, mtime = found[path]
-        row = build_row(reader, path, root, size, mtime)
-        if row['read_error']:
-            errors += 1
-        upsert_track(conn, row)
-        done += 1
-        if done % 100 == 0:
-            conn.commit()
-        if time.time() - last_emit > 1:
-            last_emit = time.time()
-            emit({'type': 'progress', 'phase': 'read', 'done': done, 'total': len(todo), 'files': len(found)})
+        return build_row(reader, path, root, size, mtime)
+
+    def store_failed(path, message):
+        root, size, mtime = found[path]
+        try:
+            upsert_track(conn, failed_row(path, root, size, mtime, message))
+        except Exception:
+            pass
+
+    pool = ThreadPoolExecutor(max_workers=SCAN_THREADS)
+    pending = {}
+    queue = iter(todo)
+    exhausted = False
+    try:
+        while not STOP['now']:
+            while not exhausted and len(pending) < SCAN_THREADS * 2:
+                path = next(queue, None)
+                if path is None:
+                    exhausted = True
+                    break
+                pending[pool.submit(read_file, path)] = path
+            if not pending:
+                break
+            finished, _ = wait(list(pending), timeout=0.3, return_when=FIRST_COMPLETED)
+            last_path = ''
+            for future in finished:
+                path = pending.pop(future)
+                try:
+                    row = future.result()
+                    if row['read_error']:
+                        errors += 1
+                    upsert_track(conn, row)
+                except Exception as exc:  # one bad file must never end the scan
+                    errors += 1
+                    store_failed(path, '%s: %s' % (type(exc).__name__, exc))
+                done += 1
+                last_path = path
+                if done % 100 == 0:
+                    conn.commit()
+            now = time.time()
+            for future, path in list(pending.items()):  # a file that stalls is given up on, the scan goes on
+                began = started_at.get(path)
+                if began and now - began > READ_TIMEOUT and not future.done():
+                    del pending[future]
+                    abandoned += 1
+                    errors += 1
+                    done += 1
+                    store_failed(path, 'timed out while reading the file')
+            if now - last_emit > 1:
+                last_emit = now
+                emit({'type': 'progress', 'phase': 'read', 'done': done, 'total': len(todo), 'files': len(found), 'current': last_path or path})
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
     conn.commit()
+    read_seconds = time.time() - t_read
 
     # 5. folders (replaced for the folders that were walked, also when the scan was stopped early)
     if not STOP['now']:
@@ -473,12 +588,23 @@ def scan(req):
         conn.execute('DELETE FROM tracks WHERE root NOT IN (%s)' % marks, roots)
         conn.execute('DELETE FROM folders WHERE root NOT IN (%s)' % marks, roots)
     status = 'cancelled' if STOP['now'] else 'finished'
-    message = ('not available (left as they were): ' + ', '.join(skipped_roots)) if skipped_roots else ''
-    conn.execute('UPDATE scans SET finished=?, status=?, scanned=?, changed=?, removed=?, errors=?, message=? WHERE id=?',
-                 (time.time(), status, len(found), done, len(removed), errors, message, scan_id))
+    notes = []
+    if skipped_roots:
+        notes.append('not available (left as they were): ' + ', '.join(skipped_roots))
+    if bad_names:
+        notes.append('%d files or folders were skipped because their names are not valid UTF-8, for example %s' % (len(bad_names), ', '.join(repr(readable(n)) for n in bad_names[:3])))
+    message = '; '.join(notes)
+    conn.execute('UPDATE scans SET finished=?, status=?, scanned=?, changed=?, removed=?, errors=?, message=?, walk_seconds=?, read_seconds=?, threads=? WHERE id=?',
+                 (time.time(), status, len(found), done, len(removed), errors, message, round(walk_seconds, 1), round(read_seconds, 1), SCAN_THREADS, scan_id))
     conn.commit()
     emit({'type': 'done', 'status': status, 'scanned': len(found), 'changed': done, 'removed': len(removed),
-          'errors': errors, 'skipped_roots': skipped_roots, 'seconds': round(time.time() - started, 1)})
+          'errors': errors, 'skipped_roots': skipped_roots, 'bad_names': len(bad_names), 'seconds': round(time.time() - started, 1),
+          'walk_seconds': round(walk_seconds, 1), 'read_seconds': round(read_seconds, 1), 'threads': SCAN_THREADS})
+    if abandoned or STOP['now']:
+        # a read that is stuck on a dead share must not keep the process alive
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(0)
 
 
 # ------------------------------------------------------------------ refresh after the plugin changed files
@@ -889,6 +1015,11 @@ def status(conn, db):
 # ------------------------------------------------------------------ main
 
 def main():
+    try:
+        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+        sys.stderr.reconfigure(encoding='utf-8', errors='replace')
+    except (AttributeError, ValueError):
+        pass
     try:
         req = json.loads(sys.stdin.buffer.read().decode('utf-8'))
     except ValueError:

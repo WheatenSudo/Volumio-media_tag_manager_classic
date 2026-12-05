@@ -219,3 +219,5 @@ tr.libresult:hover td { background: var(--hover); }
   .libbody { grid-template-columns: 1fr; grid-template-rows: minmax(0, 36%) minmax(0, 1fr); }
   .libchecks { border-right: 0; border-bottom: 1px solid var(--border); }
 }
+
+.libwarn { color: var(--danger); }

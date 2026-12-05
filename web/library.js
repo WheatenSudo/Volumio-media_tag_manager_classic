@@ -87,9 +87,16 @@ function libPoll() {
   lib.timer = setInterval(async () => {
     try {
       lib.status = await api('/api/library/status');
+      lib.lostContact = false;
     } catch (err) {
+      lib.failures = (lib.failures || 0) + 1;
+      if (lib.failures >= 3) {
+        lib.lostContact = true;
+        libRenderStatus();
+      }
       return;
     }
+    lib.failures = 0;
     libRenderStatus();
     if (!lib.status.job.running) {
       clearInterval(lib.timer);
@@ -128,9 +135,14 @@ function libRenderStatus() {
   const job = s.job || {};
   if (job.running) {
     const reading = job.phase === 'read';
+    const stuck = job.idleSeconds > 90;
     box.append(
       h('div', { class: 'libline' }, (job.full ? 'Reading every file: ' : 'Scanning: ') +
         (reading ? 'tags ' + libFmt(job.done) + ' of ' + libFmt(job.total) + ' new or changed files' : 'looking for music files, ' + libFmt(job.files) + ' found so far')),
+      reading && job.current ? h('div', { class: 'libline hint', title: job.current }, 'Now: ' + job.current.split('/').slice(-2).join('/')) : null,
+      stuck ? h('div', { class: 'libline libwarn' }, 'No progress for ' + Math.round(job.idleSeconds / 60 * 10) / 10 + ' minutes. The scan may be stuck on a slow drive or a damaged file' +
+        (job.current ? ' (' + job.current.split('/').pop() + ')' : '') + '. A file that takes longer than two minutes is skipped by itself; you can also stop the scan and start it again.') : null,
+      lib.lostContact ? h('div', { class: 'libline libwarn' }, 'The page lost contact with the plugin (is Volumio restarting?). It keeps trying.') : null,
       reading ? h('progress', { max: String(job.total || 1), value: String(job.done || 0) }) : null,
       h('button', { disabled: !!job.stopping, onclick: guard(libStop) }, job.stopping ? 'Stopping…' : 'Stop the scan'),
       h('span', { class: 'hint' }, ' You can keep working: the scan runs in the background with low priority.'));
@@ -147,6 +159,7 @@ function libRenderStatus() {
   if (last) {
     const label = { finished: 'Last scan', cancelled: 'The last scan was stopped (what was read is kept)', interrupted: 'The last scan did not finish', failed: 'The last scan failed' }[last.status] || 'Last scan';
     lines.push(label + ': ' + libWhen(last.started) + (last.finished ? ', took ' + libDuration(last.started, last.finished) : '') +
+      (last.read_seconds ? ' (finding the files ' + libDuration(0, last.walk_seconds || 0) + ', reading the tags ' + libDuration(0, last.read_seconds) + ', ' + (last.threads || 1) + ' at a time)' : '') +
       (last.status === 'finished' || last.status === 'cancelled' ? ', ' + libFmt(last.changed) + ' files read, ' + libFmt(last.removed) + ' removed.' : '.'));
     if (last.message) lines.push(last.message.charAt(0).toUpperCase() + last.message.slice(1) + '.');
   }

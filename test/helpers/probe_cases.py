@@ -57,6 +57,9 @@ probe('mp3_v23_unsynchronised.mp3', id3(3, [frame(3, 'TIT2', b'\x00Caf\xe9')], f
 probe('mp3_truncated_frame.mp3', id3(3, [b'TIT2' + (9999).to_bytes(4, 'big') + b'\0\0' + b'\x00ab']) + AUDIO)
 probe('mp3_v24_extended_header.mp3', id3(4, [frame(4, 'APIC', APIC)], flags=0x40, ext=synchsafe(6) + b'\x01\x00') + AUDIO)
 probe('mp3_v23_comment_latin1.mp3', id3(3, [frame(3, 'COMM', b'\x00eng\x00\x00Caf\xe9')]) + AUDIO)
+# a damaged tag with very many tiny frames: only the first 5000 are looked at, the scan is not held up
+tiny = [frame(3, 'TIT2', b'\x00a') for _ in range(5000)] + [frame(3, 'TIT2', b'\x00Caf\xe9') for _ in range(20000)]
+probe('mp3_many_tiny_frames.mp3', id3(3, tiny) + AUDIO)
 probe('mp3_v1_only.mp3', AUDIO + v1_tag())
 probe('mp3_v2_and_v1.mp3', id3(3, [frame(3, 'TIT2', b'\x00Song')]) + AUDIO + v1_tag())
 probe('mp3_no_tags.mp3', AUDIO)

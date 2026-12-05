@@ -25,6 +25,7 @@ expect('mp3_v23_unsynchronised.mp3', { has_art: null, id3_version: 'v2.3', latin
 expect('mp3_truncated_frame.mp3', { id3_version: 'v2.3', latin1_nonascii: 0 });
 expect('mp3_v24_extended_header.mp3', { has_art: 1, id3_version: 'v2.4' });
 expect('mp3_v23_comment_latin1.mp3', { latin1_nonascii: 1 });
+expect('mp3_many_tiny_frames.mp3', { id3_version: 'v2.3', latin1_nonascii: 0 });
 expect('mp3_v1_only.mp3', { id3v1_only: 1, id3_version: 'v1', has_art: 0 });
 expect('mp3_v2_and_v1.mp3', { id3v1_only: 0, id3_version: 'v2.3' });
 expect('mp3_no_tags.mp3', { id3v1_only: 0, id3_version: '', has_art: 0 });

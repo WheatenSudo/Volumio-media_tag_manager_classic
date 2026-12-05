@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const { makeLibrary, py, scan, query, status, pyEval, SCRIPT, env } = require('./helpers/libfixture');
 
 const GOOD = { artist: 'Band', album: 'Album', albumartist: 'Band', date: '1999', genre: 'Rock' };
@@ -158,7 +158,7 @@ test('a drive that is not mounted does not wipe what the index knows', () => {
 
 test('a scan that is stopped keeps what it read and a later scan finishes the job', async () => {
   const lib = makeLibrary('libidx-stop-');
-  for (let i = 0; i < 60; i++) lib.raw(`Slow/${String(i).padStart(2, '0')}.flac`, 'SLOW');
+  for (let i = 0; i < 300; i++) lib.raw(`Slow/${String(i).padStart(3, '0')}.flac`, 'SLOW');
   const child = spawn('python3', [SCRIPT], { env: env(), stdio: ['pipe', 'pipe', 'pipe'] });
   const lines = [];
   let buffer = '';
@@ -180,12 +180,12 @@ test('a scan that is stopped keeps what it read and a later scan finishes the jo
   await new Promise((resolve) => child.on('close', resolve));
   const done = lines.find((l) => l.type === 'done');
   assert.strictEqual(done.status, 'cancelled');
-  assert.ok(done.changed > 0 && done.changed < 60, 'read ' + done.changed);
+  assert.ok(done.changed > 0 && done.changed < 300, 'read ' + done.changed);
   assert.strictEqual(status(lib).tracks, done.changed);
   const rest = scan(lib);
   assert.strictEqual(rest.status, 'finished');
-  assert.strictEqual(rest.changed, 60 - done.changed);
-  assert.strictEqual(status(lib).tracks, 60);
+  assert.strictEqual(rest.changed, 300 - done.changed);
+  assert.strictEqual(status(lib).tracks, 300);
 });
 
 // ------------------------------------------------------------------ the checks
@@ -305,7 +305,6 @@ test('a file outside the music folders is ignored by refresh', () => {
 
 // ------------------------------------------------------------------ the real tag tool
 
-const { spawnSync } = require('child_process');
 const FAKE_MUTAGEN = path.join(__dirname, 'helpers', 'fake_mutagen');
 
 function bytesOf(...parts) { return Buffer.concat(parts.map((p) => (Buffer.isBuffer(p) ? p : Buffer.from(p)))); }
@@ -450,4 +449,104 @@ test('summary counts the computed checks too', () => {
   assert.deepStrictEqual([counts.albums_missing_tracks, counts.albums_typos], [1, 0]);
   const page = query(lib, 'albums_missing_tracks', {}, 10, 5);
   assert.deepStrictEqual([page.total, page.rows.length], [1, 0]);
+});
+
+// ------------------------------------------------------------------ a scan must never just stop
+
+test('file and folder names that are not valid UTF-8 are skipped and reported, the scan carries on', () => {
+  const lib = makeLibrary('libidx-badnames-');
+  const dir = Buffer.from(lib.abs('A'));
+  fs.mkdirSync(dir, { recursive: true });
+  const content = JSON.stringify({ tags: { title: 'x', artist: 'a', album: 'b' } });
+  fs.writeFileSync(Buffer.concat([dir, Buffer.from('/01 good.flac')]), content);
+  fs.writeFileSync(Buffer.concat([dir, Buffer.from('/02 bad'), Buffer.from([0xe9]), Buffer.from('name.flac')]), content);   // Latin-1 e-acute
+  fs.writeFileSync(Buffer.concat([dir, Buffer.from('/03 good.flac')]), content);
+  const odd = Buffer.concat([Buffer.from(lib.abs('B')), Buffer.from([0xff]), Buffer.from(' dir')]);
+  fs.mkdirSync(odd);
+  fs.writeFileSync(Buffer.concat([odd, Buffer.from('/01.flac')]), content);
+  const done = scan(lib);
+  assert.deepStrictEqual([done.status, done.scanned, done.bad_names, done.errors], ['finished', 2, 2, 0]);
+  assert.strictEqual(status(lib).tracks, 2);
+  assert.match(status(lib).last_scan.message, /2 files or folders were skipped because their names are not valid UTF-8/);
+});
+
+test('a crash is written to the scan record and reported, not a silent stop', () => {
+  const lib = makeLibrary('libidx-crash-');
+  lib.track('A/01.flac', { title: 'ok' });
+  lib.raw('A/02.flac', 'CRASH');
+  const run = py({ op: 'scan', db: lib.db, roots: [lib.root] });
+  assert.strictEqual(run.status, 1);
+  assert.deepStrictEqual(run.last, { type: 'error', message: 'GeneratorExit: this is not an Exception' });
+  assert.match(run.stderr, /Traceback/);
+  const last = status(lib).last_scan;
+  assert.deepStrictEqual([last.status, last.message], ['failed', 'GeneratorExit: this is not an Exception']);
+});
+
+test('a file that stalls is skipped after the time limit and the scan goes on', () => {
+  const lib = makeLibrary('libidx-hang-');
+  lib.track('A/01.flac', { title: 'one' });
+  lib.raw('A/02.flac', 'HANG');
+  lib.track('A/03.flac', { title: 'three' });
+  const started = Date.now();
+  const run = spawnSync('python3', [SCRIPT], {
+    input: JSON.stringify({ op: 'scan', db: lib.db, roots: [lib.root] }), encoding: 'utf8', env: Object.assign({}, env(), { MTM_READ_TIMEOUT: '1' })
+  });
+  const done = run.stdout.split('\n').filter(Boolean).map((l) => JSON.parse(l)).find((l) => l.type === 'done');
+  assert.ok(Date.now() - started < 15000, 'it did not wait for the 30 second file');
+  assert.deepStrictEqual([done.status, done.scanned, done.errors], ['finished', 3, 1]);
+  assert.deepStrictEqual(names(query(lib, 'missing_title')), []);
+  const stalled = py({ op: 'status', db: lib.db }).last;
+  assert.strictEqual(stalled.unreadable, 1);
+});
+
+test('one file that cannot be stored does not end the scan', () => {
+  const lib = makeLibrary('libidx-store-');
+  lib.track('A/01.flac', { title: 'one' });
+  lib.raw('A/02.flac', JSON.stringify({ tags: { title: 'two' }, has_art: { not: 'a number' } })); // sqlite cannot store this
+  lib.track('A/03.flac', { title: 'three' });
+  const done = scan(lib);
+  assert.deepStrictEqual([done.status, done.scanned, done.errors], ['finished', 3, 1]);
+  assert.strictEqual(status(lib).tracks, 3);
+  assert.strictEqual(status(lib).unreadable, 1);
+});
+
+// ------------------------------------------------------------------ speed: several files at a time
+
+test('files are read several at a time, and the scan says how long each part took', () => {
+  const lib = makeLibrary('libidx-fast-');
+  for (let i = 0; i < 60; i++) lib.raw(`Slow/${String(i).padStart(2, '0')}.flac`, 'SLOW');   // 50 ms each: 3 seconds one by one
+  const run = (threads, db) => {
+    const started = Date.now();
+    const out = spawnSync('python3', [SCRIPT], { input: JSON.stringify({ op: 'scan', db, roots: [lib.root] }), encoding: 'utf8', env: Object.assign({}, env(), { MTM_SCAN_THREADS: String(threads) }) });
+    return { seconds: (Date.now() - started) / 1000, done: out.stdout.split('\n').filter(Boolean).map((l) => JSON.parse(l)).find((l) => l.type === 'done') };
+  };
+  const one = run(1, path.join(lib.base, 'one.db'));
+  const many = run(6, path.join(lib.base, 'many.db'));
+  assert.deepStrictEqual([one.done.scanned, many.done.scanned, many.done.errors, many.done.threads, one.done.threads], [60, 60, 0, 6, 1]);
+  assert.ok(one.seconds > 2.5, 'one by one: ' + one.seconds);
+  assert.ok(many.seconds < one.seconds / 2, `six at a time ${many.seconds}s against ${one.seconds}s`);
+  assert.ok(many.done.read_seconds > 0 && many.done.walk_seconds >= 0);
+  const last = py({ op: 'status', db: path.join(lib.base, 'many.db') }).last.last_scan;
+  assert.deepStrictEqual([last.threads, last.read_seconds > 0], [6, true]);
+  // the result is the same as when reading one by one
+  assert.strictEqual(py({ op: 'status', db: path.join(lib.base, 'one.db') }).last.tracks, 60);
+});
+
+test('the number of files read at a time is limited to a sensible range', () => {
+  const lib = makeLibrary('libidx-threads-');
+  lib.track('A/01.flac', { title: 'x' });
+  const threads = (value) => {
+    const out = spawnSync('python3', [SCRIPT], { input: JSON.stringify({ op: 'scan', db: path.join(lib.base, value + '.db'), roots: [lib.root] }), encoding: 'utf8', env: Object.assign({}, env(), { MTM_SCAN_THREADS: value }) });
+    return out.stdout.split('\n').filter(Boolean).map((l) => JSON.parse(l)).find((l) => l.type === 'done').threads;
+  };
+  assert.deepStrictEqual([threads('0'), threads('3'), threads('99')], [1, 3, 16]);
+});
+
+test('an index made by an earlier 0.10 version keeps its data and gains the timing columns', () => {
+  const lib = sample();
+  scan(lib);
+  spawnSync('python3', ['-c', `import sqlite3; c = sqlite3.connect(${JSON.stringify(lib.db)}); [c.execute("ALTER TABLE scans DROP COLUMN " + n) for n in ("walk_seconds", "read_seconds", "threads")]; c.commit()`]);
+  const again = scan(lib);                      // opens the old layout, adds the columns, keeps the 8 tracks
+  assert.deepStrictEqual([again.status, again.changed, status(lib).tracks], ['finished', 0, 8]);
+  assert.strictEqual(status(lib).last_scan.threads, 6);
 });

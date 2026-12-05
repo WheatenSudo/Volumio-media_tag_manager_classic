@@ -70,7 +70,7 @@ test('a scan runs in the background and reports what it did', async () => {
 
 test('only one scan at a time, and a scan can be stopped', async () => {
   const lib = makeLibrary('libnode-slow-');
-  for (let i = 0; i < 80; i++) lib.raw(`S/${String(i).padStart(2, '0')}.flac`, 'SLOW');
+  for (let i = 0; i < 300; i++) lib.raw(`S/${String(i).padStart(3, '0')}.flac`, 'SLOW');
   const index = make(lib);
   assert.strictEqual(index.stopScan(), false, 'nothing to stop yet');
   index.startScan();
@@ -82,11 +82,11 @@ test('only one scan at a time, and a scan can be stopped', async () => {
   await waitFor(() => !index.jobState().running);
   const job = index.jobState();
   assert.strictEqual(job.status, 'cancelled');
-  assert.ok(job.result.changed > 0 && job.result.changed < 80);
+  assert.ok(job.result.changed > 0 && job.result.changed < 300);
   assert.strictEqual((await index.status()).tracks, job.result.changed, 'what was read is kept');
   index.startScan();                                          // and the next scan carries on
-  await waitFor(() => !index.jobState().running, 30000);
-  assert.strictEqual((await index.status()).tracks, 80);
+  await waitFor(() => !index.jobState().running, 60000);
+  assert.strictEqual((await index.status()).tracks, 300);
 });
 
 test('scans that cannot run say why', async () => {
@@ -142,7 +142,7 @@ test('refresh keeps the index current, one file at a time, and never throws', as
 
 test('stop ends a running scan and refuses new work', async () => {
   const lib = makeLibrary('libnode-stop-');
-  for (let i = 0; i < 40; i++) lib.raw(`S/${i}.flac`, 'SLOW');
+  for (let i = 0; i < 200; i++) lib.raw(`S/${i}.flac`, 'SLOW');
   const index = make(lib);
   index.startScan();
   await waitFor(() => index.jobState().phase === 'read');
@@ -150,4 +150,31 @@ test('stop ends a running scan and refuses new work', async () => {
   await waitFor(() => !index.jobState().running);
   assert.throws(() => index.startScan(), /stopped/);
   await assert.rejects(index.status(), /stopped|exit|no output/);
+});
+
+test('a running scan tells which file it is on and how long it has been quiet', async () => {
+  const lib = makeLibrary('libnode-current-');
+  for (let i = 0; i < 200; i++) lib.raw(`S/${String(i).padStart(3, '0')}.flac`, 'SLOW');
+  const index = make(lib);
+  index.startScan();
+  await waitFor(() => index.jobState().current);
+  const running = index.jobState();
+  assert.match(running.current, /S\/\d+\.flac$/);
+  assert.ok(Number.isInteger(running.idleSeconds) && running.idleSeconds >= 0);
+  index.stopScan();
+  await waitFor(() => !index.jobState().running);
+  assert.strictEqual(index.jobState().idleSeconds, 0);
+});
+
+test('when the scan process crashes, the reason is in the job and in the log', async () => {
+  const lib = makeLibrary('libnode-crash-');
+  lib.raw('A/01.flac', 'CRASH');
+  const index = make(lib);
+  index.startScan();
+  await waitFor(() => !index.jobState().running);
+  const job = index.jobState();
+  assert.strictEqual(job.status, 'failed');
+  assert.match(job.error, /GeneratorExit: this is not an Exception/);
+  assert.ok(index.testLogger.lines.some(([level, m]) => level === 'error' && /Traceback|GeneratorExit/.test(m)));
+  assert.strictEqual((await index.status()).lastScan.status, 'failed');
 });
