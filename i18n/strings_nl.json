@@ -31,5 +31,7 @@
   "USE_DEEZER": "Deezer als extra bron voor het opzoeken van albums",
   "USE_DEEZER_DOC": "Geen account nodig. Je kiest de bron in het zoekpaneel; MusicBrainz blijft de standaard.",
   "DISCOGS_TOKEN": "Discogs-toegangstoken (optioneel)",
-  "DISCOGS_TOKEN_DOC": "Voegt Discogs toe als bron. Maak een gratis token aan op discogs.com onder Settings > Developers > Generate new token. Het wordt op dit apparaat bewaard en alleen naar Discogs verstuurd."
+  "DISCOGS_TOKEN_DOC": "Voegt Discogs toe als bron. Maak een gratis token aan op discogs.com onder Settings > Developers > Generate new token. Het wordt op dit apparaat bewaard en alleen naar Discogs verstuurd.",
+  "LIBRARY_AUTO_SCAN": "Op gewijzigde bestanden controleren nadat de plug-in start (bibliotheekindex)",
+  "LIBRARY_AUTO_SCAN_DOC": "De bibliotheekindex achter de “Library check” wordt bijgewerkt wanneer je hier wijzigingen opslaat. Zet dit aan om ook, een minuut nadat de plug-in is gestart, te zoeken naar bestanden die elders zijn gewijzigd. Alleen nieuwe en gewijzigde bestanden worden gelezen, met lage prioriteit."
 }

@@ -93,6 +93,39 @@ In the lookup panel the **Source** list offers more than MusicBrainz. MusicBrain
 - "Look up a single track" uses MusicBrainz only.
 - Deezer and Discogs data is written the way those services spell it (for example title versions or artist names), so look at the preview first.
 
+## Translations
+
+The settings page of the plugin is translated in 21 languages (`i18n/strings_<code>.json`): Czech `cs`, Danish `da`, German `de`, Spanish `es`, Finnish `fi`, French `fr`, Hungarian `hu`, Italian `it`, Japanese `ja`, Korean `ko`, Norwegian Bokmål `nb`, Dutch `nl`, Polish `pl`, Portuguese `pt`, Brazilian Portuguese `pt_BR`, Russian `ru`, Swedish `sv`, Turkish `tr`, Ukrainian `uk`, Simplified Chinese `zh_CN` and Traditional Chinese `zh_TW`. Volumio shows the file for the language you chose in Volumio; anything missing falls back to English.
+
+To add or correct a language: copy `i18n/strings_en.json` to `i18n/strings_<code>.json`, translate the values (not the keys), keep names such as Volumio, MusicBrainz, Deezer, Discogs, `User-Agent`, paths and examples as they are, and run `npm test`: it checks that every key is there. The translations were written without a native review, so corrections are welcome. If Volumio uses a different code for a language than the file name (for example `no` instead of `nb`), rename the file.
+
+The tag manager page itself (the web page on port 3456) is in English.
+
+## Library check (the SQLite index)
+
+The **Library check** button in the page opens a database of all music files below your music folders and a set of checks on it. The database is one file, `library.db`, next to the plugin's settings (`/data/configuration/user_interface/media_tag_manager/`). It is made with Python's own `sqlite3` module, so nothing extra is installed. It is only a copy of what is in the files: you can delete it and scan again at any time.
+
+**Scanning.** The first scan reads every file once (slow on a big NAS, it runs in the background at low priority and can be stopped). Later scans only read files that are new or changed and forget files that are gone. A drive that is not mounted (or empty) never wipes what the index knows, and music folders you remove from the settings are forgotten. When you save tags, rename files or undo a change in this plugin, the index updates those files by itself, so no rescan is needed. The setting *Check for changed files after the plugin starts* also scans one minute after start-up, for files changed in other ways.
+
+**The checks**
+
+| Group | Check | What it finds |
+| --- | --- | --- |
+| Track titles | Possible wrong track titles | empty, equal to the file name, starting with the track number or the artist, ending in `.mp3`, placeholders ("Track 01"), underscores, web addresses, extra spaces. Soft hints (ALL CAPS, title not in the file name) can be picked as a reason. |
+| Track titles | Same title twice in one folder | two tracks of one disc with the same title |
+| Tag encoding | Tags with encoding problems | garbled accents ("CafÃ©"), replacement characters, control characters, a question mark inside a word, accents lost compared with the file name, ID3 text stored as Latin-1 with accents, and MP3 files with only the old ID3v1 tag |
+| Missing tags | artist, album artist, album, title, track number, year, genre | tracks where that tag is empty |
+| Albums | Albums with missing tracks | gaps (1, 2, 4), fewer tracks than the total in the tag (`7/12`), a number used twice. Albums are folder + album name + disc. Without a total only gaps inside the album are reported (and a missing first track when the album starts at 2 or 3). |
+| Albums | Album names that may have typos | an album name that looks like another name of the same artist or in the same folder ("Abbey Raod", "Dark Side Of The Moon"). Editions, numbers and Roman numerals ("Greatest Hits 2", "Volume II", "(Deluxe Edition)") are left out. It finds inconsistent spellings, not a misspelling that is the same on every track. Artists with more than 250 album names (Various Artists) are skipped. |
+| Covers | Tracks without a cover in the tags | MP3, FLAC, M4A and Ogg/Opus files with no embedded picture |
+| Cover images in the folders | no image Volumio can use; image under another name; image too big; cover in the tags but no folder image; folder image but no cover in the tags | see below |
+
+**Folder images as Volumio looks for them.** Volumio looks in the album folder for these exact, case sensitive names: `coverart.jpg`, `albumart.jpg`, `coverart.png`, `albumart.png`, and `cover`, `Cover`, `folder`, `Folder` with `.jpg`, `.png`, `.JPG` or `.PNG`. So `front.jpg`, `album.jpg`, `COVER.jpg` and `cover.jpeg` are not found. On drives that ignore the case of names (USB sticks, many NAS shares) the check ignores it too. The list comes from Volumio's album art code as quoted on the Volumio community forum. Forum posts disagree on how big a folder image may be (about 1 MB on older versions, 5 MB on newer ones; the check lets you pick) and on whether Volumio reads covers embedded in the tags (its help says it does not, so a cover in the tags alone shows nothing there).
+
+**Working with the results.** Click a result to open its folder. For checks that list tracks, *Show these tracks in the list* puts them (from all folders, up to 5000) in the main list, where you select and edit them like any others; *Run the check again* drops the ones you fixed.
+
+**Not verified here.** The tag values themselves come from `python3-mutagen` through `tagtool.py`; the tests use a stand-in for it, so please try a real scan on your device. The title, encoding and typo checks are heuristics and will show some false alarms. How long a first scan takes on a real NAS is unknown.
+
 ## Look and theme
 
 The tag manager is its own web page, so it cannot inherit Volumio's styles directly. Instead it has one look for each Volumio web interface:

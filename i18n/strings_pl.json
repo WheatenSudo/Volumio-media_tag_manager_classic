@@ -31,5 +31,7 @@
   "USE_DEEZER": "Deezer jako dodatkowe źródło wyszukiwania albumów",
   "USE_DEEZER_DOC": "Konto nie jest potrzebne. Źródło wybierasz w panelu wyszukiwania; MusicBrainz pozostaje domyślne.",
   "DISCOGS_TOKEN": "Token dostępu Discogs (opcjonalnie)",
-  "DISCOGS_TOKEN_DOC": "Dodaje Discogs jako źródło. Utwórz bezpłatny token na discogs.com w Settings > Developers > Generate new token. Jest przechowywany na tym urządzeniu i wysyłany tylko do Discogs."
+  "DISCOGS_TOKEN_DOC": "Dodaje Discogs jako źródło. Utwórz bezpłatny token na discogs.com w Settings > Developers > Generate new token. Jest przechowywany na tym urządzeniu i wysyłany tylko do Discogs.",
+  "LIBRARY_AUTO_SCAN": "Sprawdzaj zmienione pliki po uruchomieniu wtyczki (indeks biblioteki)",
+  "LIBRARY_AUTO_SCAN_DOC": "Indeks biblioteki, na którym działa „Library check”, jest aktualizowany po zapisaniu zmian tutaj. Włącz tę opcję, aby minutę po uruchomieniu wtyczki szukać także plików zmienionych gdzie indziej. Odczytywane są tylko nowe i zmienione pliki, z niskim priorytetem."
 }

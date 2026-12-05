@@ -31,5 +31,7 @@
   "USE_DEEZER": "Deezer som extra källa för albumsökning",
   "USE_DEEZER_DOC": "Inget konto behövs. Du väljer källa i sökpanelen; MusicBrainz förblir standard.",
   "DISCOGS_TOKEN": "Discogs-åtkomsttoken (valfritt)",
-  "DISCOGS_TOKEN_DOC": "Lägger till Discogs som källa. Skapa en gratis token på discogs.com under Settings > Developers > Generate new token. Den sparas på den här enheten och skickas bara till Discogs."
+  "DISCOGS_TOKEN_DOC": "Lägger till Discogs som källa. Skapa en gratis token på discogs.com under Settings > Developers > Generate new token. Den sparas på den här enheten och skickas bara till Discogs.",
+  "LIBRARY_AUTO_SCAN": "Leta efter ändrade filer när pluginet startat (biblioteksindex)",
+  "LIBRARY_AUTO_SCAN_DOC": "Biblioteksindexet bakom ”Library check” hålls uppdaterat när du sparar ändringar här. Slå på detta för att även leta efter filer som ändrats på annat håll en minut efter att pluginet startat. Bara nya och ändrade filer läses, med låg prioritet."
 }

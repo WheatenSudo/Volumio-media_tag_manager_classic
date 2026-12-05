@@ -31,5 +31,7 @@
   "USE_DEEZER": "Deezer lisälähteenä albumihakuun",
   "USE_DEEZER_DOC": "Tiliä ei tarvita. Valitset lähteen hakupaneelissa; MusicBrainz pysyy oletuksena.",
   "DISCOGS_TOKEN": "Discogs-käyttötunnus (valinnainen)",
-  "DISCOGS_TOKEN_DOC": "Lisää Discogsin lähteeksi. Luo ilmainen tunnus osoitteessa discogs.com kohdassa Settings > Developers > Generate new token. Se tallennetaan tälle laitteelle ja lähetetään vain Discogsille."
+  "DISCOGS_TOKEN_DOC": "Lisää Discogsin lähteeksi. Luo ilmainen tunnus osoitteessa discogs.com kohdassa Settings > Developers > Generate new token. Se tallennetaan tälle laitteelle ja lähetetään vain Discogsille.",
+  "LIBRARY_AUTO_SCAN": "Etsi muuttuneet tiedostot lisäosan käynnistyksen jälkeen (kirjastoindeksi)",
+  "LIBRARY_AUTO_SCAN_DOC": "”Library check” -toiminnon taustalla oleva kirjastoindeksi pysyy ajan tasalla, kun tallennat muutoksia täällä. Ota tämä käyttöön, jos haluat etsiä myös muualla muutettuja tiedostoja minuutin kuluttua lisäosan käynnistyksestä. Vain uudet ja muuttuneet tiedostot luetaan matalalla prioriteetilla."
 }

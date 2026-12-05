@@ -21,6 +21,7 @@
           "roots",
           "readOnly",
           "autoRescan",
+          "libraryAutoScan",
           "themeMode",
           "accentColor",
           "autoRw",
@@ -67,6 +68,13 @@
           "element": "switch",
           "label": "TRANSLATE.AUTO_RESCAN",
           "value": true
+        },
+        {
+          "id": "libraryAutoScan",
+          "element": "switch",
+          "label": "TRANSLATE.LIBRARY_AUTO_SCAN",
+          "doc": "TRANSLATE.LIBRARY_AUTO_SCAN_DOC",
+          "value": false
         },
         {
           "id": "autoRw",

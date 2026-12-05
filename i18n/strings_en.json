@@ -31,5 +31,7 @@
   "USE_DEEZER": "Deezer as an extra source for album lookup",
   "USE_DEEZER_DOC": "No account needed. You choose the source in the lookup panel; MusicBrainz stays the default.",
   "DISCOGS_TOKEN": "Discogs access token (optional)",
-  "DISCOGS_TOKEN_DOC": "Adds Discogs as a source. Create a free token on discogs.com under Settings > Developers > Generate new token. It is stored on this device and only sent to Discogs."
+  "DISCOGS_TOKEN_DOC": "Adds Discogs as a source. Create a free token on discogs.com under Settings > Developers > Generate new token. It is stored on this device and only sent to Discogs.",
+  "LIBRARY_AUTO_SCAN": "Check for changed files after the plugin starts (library index)",
+  "LIBRARY_AUTO_SCAN_DOC": "The library index behind the Library check is kept up to date when you save changes here. Switch this on to also look, one minute after the plugin starts, for files that were changed elsewhere. Only new and changed files are read, at low priority."
 }

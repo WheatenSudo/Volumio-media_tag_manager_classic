@@ -31,5 +31,7 @@
   "USE_DEEZER": "Deezer jako další zdroj pro vyhledávání alb",
   "USE_DEEZER_DOC": "Účet není potřeba. Zdroj vyberete v panelu vyhledávání; výchozí zůstává MusicBrainz.",
   "DISCOGS_TOKEN": "Přístupový token Discogs (volitelné)",
-  "DISCOGS_TOKEN_DOC": "Přidá Discogs jako zdroj. Vytvořte si bezplatný token na discogs.com v části Settings > Developers > Generate new token. Uloží se v tomto zařízení a odešle se pouze službě Discogs."
+  "DISCOGS_TOKEN_DOC": "Přidá Discogs jako zdroj. Vytvořte si bezplatný token na discogs.com v části Settings > Developers > Generate new token. Uloží se v tomto zařízení a odešle se pouze službě Discogs.",
+  "LIBRARY_AUTO_SCAN": "Po spuštění pluginu zkontrolovat změněné soubory (index knihovny)",
+  "LIBRARY_AUTO_SCAN_DOC": "Index knihovny, na kterém běží „Library check“, se aktualizuje, když zde uložíte změny. Zapněte tuto volbu, aby se minutu po spuštění pluginu hledaly i soubory změněné jinde. Čtou se jen nové a změněné soubory, s nízkou prioritou."
 }

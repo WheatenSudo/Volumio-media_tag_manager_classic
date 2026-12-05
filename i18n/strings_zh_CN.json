@@ -31,5 +31,7 @@
   "USE_DEEZER": "将 Deezer 作为专辑查询的额外来源",
   "USE_DEEZER_DOC": "无需账户。您可在查询面板中选择来源；默认仍为 MusicBrainz。",
   "DISCOGS_TOKEN": "Discogs 访问令牌（可选）",
-  "DISCOGS_TOKEN_DOC": "将 Discogs 添加为来源。请在 discogs.com 的 Settings > Developers > Generate new token 下创建免费令牌。令牌保存在此设备上，只会发送给 Discogs。"
+  "DISCOGS_TOKEN_DOC": "将 Discogs 添加为来源。请在 discogs.com 的 Settings > Developers > Generate new token 下创建免费令牌。令牌保存在此设备上，只会发送给 Discogs。",
+  "LIBRARY_AUTO_SCAN": "插件启动后检查已更改的文件（库索引）",
+  "LIBRARY_AUTO_SCAN_DOC": "“Library check”所用的库索引会在您于此保存更改时保持最新。启用此项后，插件启动一分钟后还会查找在其他位置更改过的文件。只读取新增和已更改的文件，且优先级较低。"
 }

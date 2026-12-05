@@ -30,6 +30,7 @@ const state = {
   folderWritable: true, folderNote: null, canEnable: false, autoRw: true, rw: { sessions: [] },
   preview: null, // { rows: Map(path -> { changes, before, newName, note, cover }) }
   sources: [{ id: 'musicbrainz', label: 'MusicBrainz', enabled: true, note: '' }], lookupSource: 'musicbrainz',
+  virtual: null, // set while the list shows the result of a library check: { query, title, total }
   recursive: false, truncated: false, limit: 5000, loadToken: 0, loading: null, collapsed: new Set(),
   colWidths: {} // widths the user changed, in pixels; the rest use DEFAULT_WIDTHS
 };
@@ -91,6 +92,7 @@ async function load(folder, keepSelection, recursive) {
   const wantTree = !!recursive && !!folder;
   const data = await api('/api/list?path=' + encodeURIComponent(folder || '') + (wantTree ? '&recursive=1' : ''));
   if (token !== state.loadToken) return; // another folder was opened meanwhile
+  state.virtual = null;
   state.path = data.path;
   state.parent = data.parent;
   state.dirs = data.dirs;
@@ -164,14 +166,16 @@ async function refreshSelected() {
     const byPath = new Map(data.tracks.map((t) => [t.path, t]));
     chunk.forEach((track) => { const fresh = byPath.get(track.path); if (fresh) Object.assign(track, fresh); });
   }
-  try {
-    const meta = await api('/api/list?path=' + encodeURIComponent(state.path) + '&tags=0');
-    state.folderWritable = meta.writable !== false;
-    state.folderNote = meta.writableNote || null;
-    state.canEnable = !!meta.canEnable;
-    state.autoRw = meta.autoRw !== false;
-  } catch (err) {
-    // keep what is shown
+  if (!state.virtual) {
+    try {
+      const meta = await api('/api/list?path=' + encodeURIComponent(state.path) + '&tags=0');
+      state.folderWritable = meta.writable !== false;
+      state.folderNote = meta.writableNote || null;
+      state.canEnable = !!meta.canEnable;
+      state.autoRw = meta.autoRw !== false;
+    } catch (err) {
+      // keep what is shown
+    }
   }
   if (token !== state.loadToken) return;
   state.dirty.clear();
@@ -181,7 +185,7 @@ async function refreshSelected() {
   refreshRw();
 }
 
-const reload = (keep) => (state.recursive && keep ? refreshSelected() : load(state.path, keep, state.recursive));
+const reload = (keep) => (state.recursive && keep ? refreshSelected() : (state.virtual ? libReloadView() : load(state.path, keep, state.recursive)));
 
 function orderedSelection() {
   return state.tracks.filter((t) => state.selected.has(t.path));
@@ -200,6 +204,10 @@ function render() {
 function renderCrumbs() {
   const nav = $('#crumbs');
   nav.replaceChildren(h('button', { class: 'link', onclick: guard(() => load('')) }, 'Storage'));
+  if (state.virtual) {
+    nav.append(' / ', h('span', {}, 'Library check: ' + state.virtual.title));
+    return;
+  }
   if (!state.path) return;
   const root = state.cfg.roots.find((r) => state.path === r || state.path.startsWith(r + '/')) || '';
   let current = root;
@@ -394,7 +402,17 @@ function updateLoadBar() {
   bar.replaceChildren();
   bar.hidden = !state.recursive && !state.loading;
   if (bar.hidden) return;
-  if (state.recursive) {
+  if (state.virtual) {
+    const folders = new Set(state.tracks.map((t) => t.folder)).size;
+    let text = 'Library check “' + state.virtual.title + '”: ' + state.tracks.length + ' tracks in ' + folders + (folders === 1 ? ' folder.' : ' folders.');
+    if (state.truncated) text += ' Only the first ' + state.limit + ' of ' + state.virtual.total + ' are shown.';
+    bar.append(text, ' ',
+      h('button', { title: 'Run the check again: tracks you fixed drop out of the list', onclick: guard(libReloadView) }, 'Run the check again'), ' ',
+      h('button', { onclick: guard(libOpen) }, 'Other checks'), ' ',
+      h('button', { onclick: guard(libBackToFolders) }, 'Back to the folders'), ' ',
+      h('button', { title: 'Hide the tracks of every folder', onclick: () => { state.collapsed = new Set(state.tracks.map((t) => t.folder)); renderBrowser(); } }, 'Collapse all'), ' ',
+      h('button', { title: 'Show the tracks of every folder', onclick: () => { state.collapsed = new Set(); renderBrowser(); } }, 'Expand all'));
+  } else if (state.recursive) {
     const folders = new Set(state.tracks.map((t) => t.folder)).size;
     const name = state.path.split('/').filter(Boolean).pop() || state.path;
     let text = 'Showing everything in ' + name + ': ' + state.tracks.length + ' tracks in ' + folders + (folders === 1 ? ' folder.' : ' folders.');
@@ -459,6 +477,7 @@ function groupRow(folder, members, cols) {
 function renderBrowser() {
   const dirs = $('#dirs');
   dirs.replaceChildren();
+  dirs.hidden = !!state.virtual;
   if (state.path && state.parent !== null) {
     dirs.append(h('button', { onclick: guard(() => load(state.parent)) }, '↰ Up'));
   }
@@ -486,7 +505,7 @@ function renderBrowser() {
   table.replaceChildren();
   rowMap.clear();
   const frame = table.parentElement; // the scrolling frame around the list
-  if (!state.path) {
+  if (!state.path && !state.virtual) {
     table.hidden = true;
     frame.hidden = true;
     return;
@@ -653,7 +672,7 @@ function renderPanel() {
   const readOnly = folderReadOnly();
 
   if (!selection.length) {
-    panel.append(h('p', { class: 'hint' }, state.path
+    panel.append(h('p', { class: 'hint' }, state.path || state.virtual
       ? 'Select one or more tracks to edit their tags. Shift-click selects a range, Ctrl/Cmd-click adds single tracks.'
       : 'Pick a storage folder to start.'));
     return;
@@ -956,7 +975,7 @@ function renderPanel() {
         showPlan(rows, async () => {
           const result = await api('/api/rename', { paths, pattern });
           reportResults(result.results);
-          await load(state.path, false, state.recursive);
+          await reload(false);
         });
       })
     }, 'Preview'))));

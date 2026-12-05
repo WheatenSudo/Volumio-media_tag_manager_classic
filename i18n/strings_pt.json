@@ -31,5 +31,7 @@
   "USE_DEEZER": "Deezer como fonte adicional para pesquisa de álbuns",
   "USE_DEEZER_DOC": "Não é preciso conta. Escolha a fonte no painel de pesquisa; o MusicBrainz continua a ser a predefinida.",
   "DISCOGS_TOKEN": "Token de acesso do Discogs (opcional)",
-  "DISCOGS_TOKEN_DOC": "Adiciona o Discogs como fonte. Crie um token gratuito em discogs.com em Settings > Developers > Generate new token. É guardado neste dispositivo e enviado apenas ao Discogs."
+  "DISCOGS_TOKEN_DOC": "Adiciona o Discogs como fonte. Crie um token gratuito em discogs.com em Settings > Developers > Generate new token. É guardado neste dispositivo e enviado apenas ao Discogs.",
+  "LIBRARY_AUTO_SCAN": "Procurar ficheiros alterados após o arranque do plugin (índice da biblioteca)",
+  "LIBRARY_AUTO_SCAN_DOC": "O índice da biblioteca por trás da «Library check» é mantido atualizado quando guarda alterações aqui. Ative esta opção para procurar também, um minuto após o arranque do plugin, ficheiros alterados noutro local. Só são lidos os ficheiros novos e alterados, com prioridade baixa."
 }

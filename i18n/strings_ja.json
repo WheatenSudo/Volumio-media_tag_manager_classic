@@ -31,5 +31,7 @@
   "USE_DEEZER": "アルバム検索の追加ソースとしてDeezerを使う",
   "USE_DEEZER_DOC": "アカウントは不要です。ソースは検索パネルで選択します。既定はMusicBrainzのままです。",
   "DISCOGS_TOKEN": "Discogsアクセストークン（任意）",
-  "DISCOGS_TOKEN_DOC": "Discogsをソースとして追加します。discogs.comの Settings > Developers > Generate new token で無料のトークンを作成してください。トークンはこのデバイスに保存され、Discogsにのみ送信されます。"
+  "DISCOGS_TOKEN_DOC": "Discogsをソースとして追加します。discogs.comの Settings > Developers > Generate new token で無料のトークンを作成してください。トークンはこのデバイスに保存され、Discogsにのみ送信されます。",
+  "LIBRARY_AUTO_SCAN": "プラグインの起動後に変更されたファイルを確認する（ライブラリインデックス）",
+  "LIBRARY_AUTO_SCAN_DOC": "「Library check」の元になるライブラリインデックスは、ここで変更を保存すると最新の状態に保たれます。これをオンにすると、プラグインの起動1分後に、他の場所で変更されたファイルも探します。読み込まれるのは新規および変更されたファイルのみで、優先度は低く設定されます。"
 }

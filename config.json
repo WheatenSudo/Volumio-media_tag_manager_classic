@@ -42,5 +42,9 @@
   "discogsToken": {
     "type": "string",
     "value": ""
+  },
+  "libraryAutoScan": {
+    "type": "boolean",
+    "value": false
   }
 }

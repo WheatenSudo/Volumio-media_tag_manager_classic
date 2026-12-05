@@ -96,6 +96,16 @@ def read_one(path):
     return out
 
 
+# ---------------------------------------------------------------- deep read (library index)
+
+def read_deep(path):
+    """Tags and audio info as in read_one, plus the embedded-cover and ID3 details of probes.py."""
+    import probes
+    info = read_one(path)
+    info.update(probes.probe_file(path))
+    return info
+
+
 # ---------------------------------------------------------------- cover art
 
 def get_art(path):

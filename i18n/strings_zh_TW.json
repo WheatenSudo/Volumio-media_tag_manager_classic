@@ -31,5 +31,7 @@
   "USE_DEEZER": "將 Deezer 作為專輯查詢的額外來源",
   "USE_DEEZER_DOC": "不需要帳號。您可在查詢面板中選擇來源；預設仍為 MusicBrainz。",
   "DISCOGS_TOKEN": "Discogs 存取權杖（選填）",
-  "DISCOGS_TOKEN_DOC": "將 Discogs 新增為來源。請在 discogs.com 的 Settings > Developers > Generate new token 下建立免費權杖。權杖會儲存在此裝置上，只會傳送給 Discogs。"
+  "DISCOGS_TOKEN_DOC": "將 Discogs 新增為來源。請在 discogs.com 的 Settings > Developers > Generate new token 下建立免費權杖。權杖會儲存在此裝置上，只會傳送給 Discogs。",
+  "LIBRARY_AUTO_SCAN": "外掛程式啟動後檢查已變更的檔案（資料庫索引）",
+  "LIBRARY_AUTO_SCAN_DOC": "「Library check」所用的資料庫索引會在您於此儲存變更時保持最新。啟用此項後，外掛程式啟動一分鐘後還會尋找在其他位置變更過的檔案。只讀取新增和已變更的檔案，且優先順序較低。"
 }

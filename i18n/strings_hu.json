@@ -31,5 +31,7 @@
   "USE_DEEZER": "Deezer mint további forrás az albumkereséshez",
   "USE_DEEZER_DOC": "Nincs szükség fiókra. A forrást a keresőpanelen választja ki; a MusicBrainz marad az alapértelmezett.",
   "DISCOGS_TOKEN": "Discogs hozzáférési token (nem kötelező)",
-  "DISCOGS_TOKEN_DOC": "Hozzáadja a Discogsot forrásként. Hozzon létre ingyenes tokent a discogs.com oldalon a Settings > Developers > Generate new token menüpont alatt. Ezen az eszközön tárolódik, és csak a Discogsnak kerül elküldésre."
+  "DISCOGS_TOKEN_DOC": "Hozzáadja a Discogsot forrásként. Hozzon létre ingyenes tokent a discogs.com oldalon a Settings > Developers > Generate new token menüpont alatt. Ezen az eszközön tárolódik, és csak a Discogsnak kerül elküldésre.",
+  "LIBRARY_AUTO_SCAN": "Módosult fájlok keresése a bővítmény indulása után (könyvtárindex)",
+  "LIBRARY_AUTO_SCAN_DOC": "A „Library check” mögötti könyvtárindex naprakész marad, amikor itt módosításokat ment. Kapcsolja be, hogy a bővítmény indulása után egy perccel máshol módosított fájlokat is keressen. Csak az új és módosult fájlok olvasása történik, alacsony prioritással."
 }

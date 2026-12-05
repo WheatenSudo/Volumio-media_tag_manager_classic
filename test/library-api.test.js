@@ -1,0 +1,221 @@
+'use strict';
+
+// The /api/library routes and the places where saving, renaming and undoing keep the index current.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const http = require('http');
+const { TagServer } = require('../lib/server');
+const { Journal } = require('../lib/journal');
+const { LibraryIndex } = require('../lib/library');
+const { makeLibrary, SCRIPT, FAKE_READER } = require('./helpers/libfixture');
+
+process.env.MTM_TAGTOOL = FAKE_READER;
+
+class FakeTags {
+  constructor() { this.db = new Map(); }
+  async read(paths) { return paths.map((p) => ({ path: p, editable: /\.(mp3|flac)$/.test(p), tags: Object.assign({}, this.db.get(p)), info: {} })); }
+  async write(items) {
+    return items.map((item) => {
+      const cur = Object.assign({}, this.db.get(item.path));
+      const before = {};
+      Object.entries(item.tags || {}).forEach(([k, v]) => { before[k] = cur[k] || null; if (v === null) delete cur[k]; else cur[k] = v; });
+      this.db.set(item.path, cur);
+      return { path: item.path, ok: true, before, warnings: [] };
+    });
+  }
+  async art() { return null; }
+}
+
+/** A library that only records what it is asked. */
+class SpyLibrary {
+  constructor() { this.calls = []; this.error = null; }
+  async status() { this.calls.push(['status']); return { tracks: 3, hasIndex: true, job: { running: false } }; }
+  async queries() { this.calls.push(['queries']); return [{ id: 'missing_artist' }]; }
+  async summary() { this.calls.push(['summary']); return { missing_artist: 2 }; }
+  async query(args) {
+    this.calls.push(['query', args]);
+    if (this.error) throw new Error(this.error);
+    return { id: args.id, kind: 'tracks', total: 0, rows: [] };
+  }
+  startScan(options) {
+    this.calls.push(['startScan', options]);
+    if (this.error) throw new Error(this.error);
+    return { running: true };
+  }
+  stopScan() { this.calls.push(['stopScan']); return true; }
+  refresh(args) { this.calls.push(['refresh', args]); return Promise.resolve(); }
+  last(kind) { return this.calls.filter((c) => c[0] === kind).pop(); }
+}
+
+function request(port, method, url, body, headers) {
+  return new Promise((resolve, reject) => {
+    const data = body ? JSON.stringify(body) : null;
+    const req = http.request({ port, method, path: url, headers: Object.assign(data ? { 'Content-Type': 'application/json', 'X-TagManager': '1' } : {}, headers) }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        const text = Buffer.concat(chunks).toString();
+        let json = null;
+        try { json = JSON.parse(text); } catch (e) { /* not json */ }
+        resolve({ status: res.statusCode, json, text });
+      });
+    });
+    req.on('error', reject);
+    if (data) req.write(data);
+    req.end();
+  });
+}
+
+async function setup(t, options) {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'libapi-'));
+  const root = path.join(base, 'NAS');
+  fs.mkdirSync(path.join(root, 'Album'), { recursive: true });
+  const files = ['01 - A.mp3', '02 - B.mp3'].map((n) => path.join(root, 'Album', n));
+  files.forEach((f) => fs.writeFileSync(f, 'x'));
+  const tags = new FakeTags();
+  tags.db.set(files[0], { title: 'A', tracknumber: '1' });
+  tags.db.set(files[1], { title: 'B', tracknumber: '2' });
+  const library = options && 'library' in options ? options.library : new SpyLibrary();
+  const server = new TagServer({
+    getConfig: () => ({ roots: [root], readOnly: false, autoRescan: true }),
+    tags, library, journal: new Journal(path.join(base, 'journal.json')),
+    logger: { info() {}, warn() {}, error() {} }, webDir: path.join(__dirname, '..', 'web')
+  });
+  await server.start(0);
+  t.after(() => server.stop());
+  return { port: server.server.address().port, library, files, root, server, tags };
+}
+
+test('the page loads library.js, and nothing else is served by that route', async (t) => {
+  const { port } = await setup(t);
+  const script = await request(port, 'GET', '/library.js');
+  assert.strictEqual(script.status, 200);
+  assert.match(script.text, /Library check/);
+  const page = await request(port, 'GET', '/');
+  assert.match(page.text, /<script src="\/library\.js"><\/script>/);
+  assert.match(page.text, /id="libbtn"/);
+});
+
+test('status, checks and summary come straight from the library', async (t) => {
+  const { port, library } = await setup(t);
+  assert.strictEqual((await request(port, 'GET', '/api/library/status')).json.tracks, 3);
+  assert.deepStrictEqual((await request(port, 'GET', '/api/library/queries')).json.queries, [{ id: 'missing_artist' }]);
+  assert.deepStrictEqual((await request(port, 'GET', '/api/library/summary')).json.counts, { missing_artist: 2 });
+  assert.strictEqual(library.calls.length, 3);
+});
+
+test('a check: only known parameters pass, the page size is limited', async (t) => {
+  const { port, library } = await setup(t);
+  const res = await request(port, 'GET', '/api/library/query?id=titles_suspect&reason=mojibake&size=5&sql=drop&limit=99999&offset=-4');
+  assert.strictEqual(res.status, 200);
+  assert.deepStrictEqual(library.last('query')[1], { id: 'titles_suspect', params: { reason: 'mojibake', size: '5' }, limit: 1000, offset: 0 });
+  await request(port, 'GET', '/api/library/query?id=missing_artist');
+  assert.deepStrictEqual(library.last('query')[1], { id: 'missing_artist', params: {}, limit: 200, offset: 0 });
+  await request(port, 'GET', '/api/library/query?id=missing_artist&limit=50&offset=100&reason=' + 'x'.repeat(200));
+  assert.strictEqual(library.last('query')[1].limit, 50);
+  assert.strictEqual(library.last('query')[1].offset, 100);
+  assert.strictEqual(library.last('query')[1].params.reason.length, 40);
+  assert.strictEqual((await request(port, 'GET', '/api/library/query')).status, 400);
+  assert.strictEqual((await request(port, 'GET', '/api/library/query?id=../etc/passwd')).status, 400);
+  assert.strictEqual((await request(port, 'GET', '/api/library/query?id=Missing_Artist')).status, 400);
+  library.error = 'unknown check: nope';
+  assert.strictEqual((await request(port, 'GET', '/api/library/query?id=nope_nope')).status, 400);
+  library.error = 'database is locked';
+  assert.strictEqual((await request(port, 'GET', '/api/library/query?id=missing_artist')).status, 500);
+});
+
+test('starting and stopping a scan', async (t) => {
+  const { port, library } = await setup(t);
+  const started = await request(port, 'POST', '/api/library/scan', { full: true });
+  assert.deepStrictEqual([started.status, started.json.job.running], [200, true]);
+  assert.deepStrictEqual(library.last('startScan')[1], { full: true });
+  await request(port, 'POST', '/api/library/scan', {});
+  assert.deepStrictEqual(library.last('startScan')[1], { full: false });
+  library.error = 'A scan is already running';
+  const second = await request(port, 'POST', '/api/library/scan', {});
+  assert.deepStrictEqual([second.status, second.json.error], [409, 'A scan is already running']);
+  assert.strictEqual((await request(port, 'POST', '/api/library/stop', {})).json.stopped, true);
+  // like every change, a scan cannot be started by a page from another site
+  const noHeader = await new Promise((resolve) => {
+    const req = http.request({ port, method: 'POST', path: '/api/library/scan', headers: { 'Content-Type': 'text/plain' } }, (res) => resolve(res.statusCode));
+    req.end('{}');
+  });
+  assert.strictEqual(noHeader, 403);
+});
+
+test('without a library the routes say so', async (t) => {
+  const { port } = await setup(t, { library: null });
+  assert.strictEqual((await request(port, 'GET', '/api/library/status')).status, 404);
+  assert.strictEqual((await request(port, 'POST', '/api/library/scan', {})).status, 404);
+});
+
+test('saving tags updates the index for the files that were saved', async (t) => {
+  const { port, library, files } = await setup(t);
+  const res = await request(port, 'POST', '/api/write', { items: [{ path: files[0], tags: { title: 'A!' } }] });
+  assert.strictEqual(res.status, 200);
+  assert.deepStrictEqual(library.last('refresh')[1], { items: [{ path: files[0], readPath: files[0] }], removed: [] });
+  const before = library.calls.length;
+  await request(port, 'POST', '/api/write', { items: [{ path: files[0], tags: { title: 'A!' } }], bogus: true });
+  assert.ok(library.calls.length > before);
+});
+
+test('renaming files removes the old names from the index, undo puts them back', async (t) => {
+  const { port, library, files, root } = await setup(t);
+  const target = (n) => path.join(root, 'Album', n);
+  const done = await request(port, 'POST', '/api/rename', { paths: files, pattern: 'Track %tracknumber' });
+  assert.ok(done.json.results.every((r) => r.ok), JSON.stringify(done.json));
+  assert.deepStrictEqual(library.last('refresh')[1], {
+    items: [{ path: target('Track 01.mp3'), readPath: target('Track 01.mp3') }, { path: target('Track 02.mp3'), readPath: target('Track 02.mp3') }],
+    removed: files
+  });
+  const undo = await request(port, 'POST', '/api/undo', {});
+  assert.strictEqual(undo.status, 200);
+  assert.deepStrictEqual(library.last('refresh')[1], {
+    items: files.map((f) => ({ path: f, readPath: f })),
+    removed: [target('Track 01.mp3'), target('Track 02.mp3')]
+  });
+  assert.ok(files.every((f) => fs.existsSync(f)));
+});
+
+test('the paths given to the index are the ones on disk when a second mount is in use', async (t) => {
+  const { server, library } = await setup(t);
+  server.rw = { translate: (p) => p.replace('/NAS/', '/tagmanager-NAS/') };
+  server._indexRefresh(['/x/NAS/a.flac'], ['/x/NAS/b.flac']);
+  assert.deepStrictEqual(library.last('refresh')[1], { items: [{ path: '/x/NAS/a.flac', readPath: '/x/tagmanager-NAS/a.flac' }], removed: ['/x/NAS/b.flac'] });
+});
+
+test('a library that fails never fails the save', async (t) => {
+  const failing = { refresh: () => Promise.reject(new Error('disk full')) };
+  const { port, files } = await setup(t, { library: failing });
+  const res = await request(port, 'POST', '/api/write', { items: [{ path: files[0], tags: { title: 'Z' } }] });
+  assert.strictEqual(res.status, 200);
+  assert.ok(res.json.results[0].ok);
+});
+
+test('from a scan to a check, through the real index and the HTTP API', async (t) => {
+  const lib = makeLibrary('libapi-real-');
+  const good = { artist: 'Band', album: 'Album', albumartist: 'Band', date: '1999', genre: 'Rock' };
+  lib.track('A/01 One.flac', Object.assign({ title: 'One', tracknumber: '1' }, good));
+  lib.track('A/02 Two.flac', Object.assign({ title: '02 - Two', tracknumber: '2' }, good));
+  lib.track('A/03 Three.flac', Object.assign({ title: 'Three', tracknumber: '3' }, good, { artist: '' }));
+  const library = new LibraryIndex({ script: SCRIPT, dbFile: lib.db, getRoots: () => [lib.root], logger: { info() {}, warn() {}, error() {} } });
+  const { port } = await setup(t, { library });
+  const empty = await request(port, 'GET', '/api/library/status');
+  assert.deepStrictEqual([empty.json.tracks, empty.json.hasIndex], [0, false]);
+  assert.strictEqual((await request(port, 'POST', '/api/library/scan', {})).status, 200);
+  for (let i = 0; i < 100; i++) {
+    await new Promise((r) => setTimeout(r, 50));
+    if (!(await request(port, 'GET', '/api/library/status')).json.job.running) break;
+  }
+  const status = (await request(port, 'GET', '/api/library/status')).json;
+  assert.deepStrictEqual([status.tracks, status.hasIndex, status.lastScan.status], [3, true, 'finished']);
+  const checks = (await request(port, 'GET', '/api/library/queries')).json.queries;
+  assert.ok(checks.some((q) => q.id === 'folders_no_image' && q.kind === 'folders'));
+  const titles = (await request(port, 'GET', '/api/library/query?id=titles_suspect')).json;
+  assert.deepStrictEqual(titles.rows.map((r) => [r.name, r.reason]), [['02 Two.flac', 'Title starts with the track number']]);
+  assert.strictEqual((await request(port, 'GET', '/api/library/query?id=missing_artist')).json.total, 1);
+  assert.strictEqual((await request(port, 'GET', '/api/library/summary')).json.counts.missing_artist, 1);
+});

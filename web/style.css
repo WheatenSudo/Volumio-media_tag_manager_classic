@@ -177,3 +177,45 @@ tr.group .grouptoggle { border: 0; background: none; padding: 0 6px; font-size: 
 tr.group .groupname { border: 0; background: none; padding: 0 4px; font-weight: 600; color: var(--text); text-align: left; }
 tr.group .groupname:hover { color: var(--accent); background: none; }
 tr.group .groupinfo { margin-left: 10px; font-weight: 400; font-size: 12px; color: var(--muted); }
+
+/* ---- the "hidden" attribute always wins (some of the boxes below have their own display) */
+[hidden] { display: none !important; }
+
+/* ---- Library check: the index of all music files and the checks on it */
+.libpanel { position: fixed; left: 0; right: 0; bottom: 0; top: 56px; z-index: 30; background: var(--bg); display: flex; flex-direction: column; overflow: hidden; }
+.libhead { display: flex; align-items: center; gap: 14px; padding: 10px 16px; background: var(--surface); border-bottom: 1px solid var(--border); }
+.libhead h2 { margin: 0; font-size: 16px; word-break: normal; }
+.libhead .hint { flex: 1; }
+.libstatus { padding: 10px 16px; background: var(--surface); border-bottom: 1px solid var(--border); }
+.libstatus .libline { margin-bottom: 4px; }
+.libstatus progress { width: 320px; max-width: 60%; margin: 0 10px; vertical-align: middle; accent-color: var(--accent); }
+.libstatus .btnrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+.libbody { flex: 1; display: grid; grid-template-columns: 330px minmax(0, 1fr); min-height: 0; }
+.libchecks { overflow: auto; padding: 4px 12px 16px; border-right: 1px solid var(--border); background: var(--panel-bg, var(--surface)); }
+.libchecks h3 { margin: 14px 0 6px; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+button.libcheck { display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%; margin-bottom: 4px; text-align: left; }
+button.libcheck.active { border-color: var(--accent); background: var(--hover); }
+button.libcheck .count { color: var(--muted); font-variant-numeric: tabular-nums; }
+button.libcheck .count.zero { opacity: .55; }
+.libresults { overflow: auto; padding: 12px 16px 24px; min-width: 0; }
+.libresulthead h3 { margin: 0 0 4px; font-size: 15px; }
+.libresulthead .hint { margin: 0 0 8px; }
+.libresulthead .btnrow, .libresults > .btnrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
+.libparam { display: inline-flex; align-items: center; gap: 8px; }
+.libparam select { width: auto; }
+.libclean { color: var(--ok); }
+.libtablewrap { overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+table.libtable { width: 100%; border-collapse: collapse; font-size: 13px; table-layout: auto; }
+table.libtable th, table.libtable td { white-space: normal; overflow: visible; text-overflow: clip; max-width: none; }
+table.libtable th { position: sticky; top: 0; text-align: left; padding: 6px 10px; color: var(--muted); background: var(--surface); border-bottom: 1px solid var(--border); }
+table.libtable td { padding: 6px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+table.libtable td.empty { color: var(--muted); }
+table.libtable td.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+table.libtable td.folder { word-break: break-all; }
+table.libtable td.why { color: var(--muted); min-width: 160px; }
+tr.libresult { cursor: pointer; }
+tr.libresult:hover td { background: var(--hover); }
+@media (max-width: 900px) {
+  .libbody { grid-template-columns: 1fr; grid-template-rows: minmax(0, 36%) minmax(0, 1fr); }
+  .libchecks { border-right: 0; border-bottom: 1px solid var(--border); }
+}

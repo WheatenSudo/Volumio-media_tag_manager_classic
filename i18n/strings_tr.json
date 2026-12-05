@@ -31,5 +31,7 @@
   "USE_DEEZER": "Albüm aramasında ek kaynak olarak Deezer",
   "USE_DEEZER_DOC": "Hesap gerekmez. Kaynağı arama panelinden seçersiniz; MusicBrainz varsayılan olarak kalır.",
   "DISCOGS_TOKEN": "Discogs erişim belirteci (isteğe bağlı)",
-  "DISCOGS_TOKEN_DOC": "Discogs'u kaynak olarak ekler. discogs.com'da Settings > Developers > Generate new token altında ücretsiz bir belirteç oluşturun. Bu cihazda saklanır ve yalnızca Discogs'a gönderilir."
+  "DISCOGS_TOKEN_DOC": "Discogs'u kaynak olarak ekler. discogs.com'da Settings > Developers > Generate new token altında ücretsiz bir belirteç oluşturun. Bu cihazda saklanır ve yalnızca Discogs'a gönderilir.",
+  "LIBRARY_AUTO_SCAN": "Eklenti başladıktan sonra değişen dosyaları ara (kitaplık dizini)",
+  "LIBRARY_AUTO_SCAN_DOC": "“Library check” arkasındaki kitaplık dizini, burada değişiklik kaydettiğinizde güncel tutulur. Eklenti başladıktan bir dakika sonra başka yerde değiştirilen dosyaları da aramak için bunu açın. Yalnızca yeni ve değişen dosyalar, düşük öncelikle okunur."
 }

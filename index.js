@@ -14,6 +14,7 @@ function loadConfigClass() {
 const Config = loadConfigClass();
 
 const { TagTool } = require('./lib/tags');
+const { LibraryIndex } = require('./lib/library');
 const { TagServer } = require('./lib/server');
 const { Journal } = require('./lib/journal');
 const { Prefs } = require('./lib/prefs');
@@ -23,6 +24,7 @@ const { parseRoots } = require('./lib/fsutil');
 const { parseAccent, normaliseMode } = require('./lib/theme');
 
 const RESCAN_DELAY_MS = 8000;
+const LIBRARY_SCAN_DELAY_MS = 60000;
 
 /** Turn a native promise into the kew promise Volumio expects from its callbacks. */
 function toKew(promise) {
@@ -40,6 +42,7 @@ class ControllerMediaTagManager {
     this.server = null;
     this.rw = null;
     this.tags = null;
+    this.library = null;
     this.rescanTimer = null;
   }
 
@@ -97,6 +100,7 @@ class ControllerMediaTagManager {
       this._field(general, 'roots').value = cfg.roots.join(',');
       this._field(general, 'readOnly').value = cfg.readOnly;
       this._field(general, 'autoRescan').value = cfg.autoRescan;
+      this._field(general, 'libraryAutoScan').value = cfg.libraryAutoScan;
       this._field(general, 'autoRw').value = cfg.autoRw;
       this._field(general, 'rwIdleMinutes').value = cfg.rwIdleMinutes;
       const modeField = this._field(general, 'themeMode');
@@ -163,6 +167,7 @@ class ControllerMediaTagManager {
     this.config.set('roots', roots.join(','));
     this.config.set('readOnly', data.readOnly === true || data.readOnly === 'true');
     this.config.set('autoRescan', data.autoRescan === true || data.autoRescan === 'true');
+    this._setConf('libraryAutoScan', 'boolean', data.libraryAutoScan === undefined ? current.libraryAutoScan : (data.libraryAutoScan === true || data.libraryAutoScan === 'true'));
     if (typeof this.config.save === 'function') this.config.save();
 
     return toKew(this._stopServer().then(() => this._startServer()).then(() => {
@@ -211,6 +216,7 @@ class ControllerMediaTagManager {
       roots: parseRoots(this.config.get('roots')),
       readOnly: this.config.get('readOnly') === true,
       autoRescan: this.config.get('autoRescan') !== false,
+      libraryAutoScan: this.config.get('libraryAutoScan') === true,
       autoRw: this.config.get('autoRw') !== false,
       mbContact: typeof this.config.get('mbContact') === 'string' ? this.config.get('mbContact') : '',
       useDeezer: this.config.get('useDeezer') !== false,
@@ -255,6 +261,17 @@ class ControllerMediaTagManager {
     if (this.server) return Promise.resolve();
     this.tags = new TagTool({ script: path.join(__dirname, 'tagtool.py'), logger: this.logger });
     this.tags.start();
+    const logger = {
+      info: (m) => this._log('info', m),
+      warn: (m) => this._log('warn', m),
+      error: (m) => this._log('error', m)
+    };
+    this.library = new LibraryIndex({
+      script: path.join(__dirname, 'libindex.py'),
+      dbFile: path.join(this.dataDir, 'library.db'),
+      getRoots: () => this._runtimeConfig().roots,
+      logger
+    });
     this.rw = new RwMounts({
       getConfig: () => this._runtimeConfig(),
       logger: {
@@ -270,11 +287,8 @@ class ControllerMediaTagManager {
       journal: new Journal(path.join(this.dataDir, 'journal.json')),
       prefs: new Prefs(path.join(this.dataDir, 'prefs.json')),
       rw: this.rw,
-      logger: {
-        info: (m) => this._log('info', m),
-        warn: (m) => this._log('warn', m),
-        error: (m) => this._log('error', m)
-      },
+      library: this.library,
+      logger,
       onChanged: () => this._scheduleRescan(),
       rescan: () => this.rescanLibrary(),
       webDir: path.join(__dirname, 'web')
@@ -283,16 +297,39 @@ class ControllerMediaTagManager {
     return this.rw.restore().catch((err) => this._log('warn', 'restore failed: ' + err.message)).then(() => server.start(port)).then(() => {
       this.server = server;
       this._log('info', 'Web interface listening on port ' + port);
+      this._scheduleLibraryScan();
     }).catch((err) => {
       this.tags.stop();
       throw err;
     });
   }
 
+  /** Optional: look for files that changed outside this plugin, a minute after the plugin started. */
+  _scheduleLibraryScan() {
+    if (!this._runtimeConfig().libraryAutoScan || !this.library) return;
+    if (this.libraryTimer) clearTimeout(this.libraryTimer);
+    this.libraryTimer = setTimeout(() => {
+      this.libraryTimer = null;
+      try {
+        if (this.library) this.library.startScan({ full: false });
+      } catch (err) {
+        this._log('warn', 'automatic library scan not started: ' + err.message);
+      }
+    }, LIBRARY_SCAN_DELAY_MS);
+  }
+
   _stopServer() {
     if (this.rescanTimer) {
       clearTimeout(this.rescanTimer);
       this.rescanTimer = null;
+    }
+    if (this.libraryTimer) {
+      clearTimeout(this.libraryTimer);
+      this.libraryTimer = null;
+    }
+    if (this.library) {
+      this.library.stop();
+      this.library = null;
     }
     const server = this.server;
     this.server = null;
