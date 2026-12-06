@@ -4,6 +4,26 @@ All notable changes to **Media Tag Manager for Volumio** are listed here, newest
 
 Versions before 0.9.0 were development builds and are not listed (this includes an earlier variant built on the Volumio plugin SDK, which was dropped in favour of the classic plugin).
 
+## [0.11.0] - 2026-12-06
+
+### Added
+- **Exclude results that are fine.** Every result of the Library check has an **Exclude…** menu: a track, an album (the folder), or a folder and everything below it, for the check you are looking at or (with a tick box) for all checks. Excluded results are left out of the list, the totals and the counts, also in later runs.
+- **Excluded items**: a list of everything that is excluded, with **Include again** for one item and **Reset all exclusions** to start over.
+- Exclusions are stored in `library.db`, so they stay after a rescan, "Read everything again" and a restart. A track that is renamed in the plugin keeps its exclusion.
+
+### Fixed
+- The result tables are laid out properly: the columns share the width of the frame (the first column was cut off at the left), the column headers stay in view while you scroll, and the table scrolls inside its own frame.
+- While a scan was running, saving something to the index (an exclusion, or the update after saving tags) could wait for 30 seconds and then fail with "database is locked". The scan now saves what it has read at least every two seconds.
+
+## [0.10.7] - 2026-12-06
+
+### Fixed
+- During a long library scan the page kept saying "The page lost contact with the plugin". Every status request started a new process and had to wait for the scan to finish writing its current batch. Now:
+  - while a scan runs, the status is answered from memory, without starting a process or touching the database;
+  - the status, the checks and the summary no longer wait for a scan that is writing to the database;
+  - the page asks for the status one request at a time, instead of every 1.5 seconds regardless of the last answer;
+  - it only says it lost contact after 5 missed answers in a row, and then shows the reason of the last failure. The scan itself was never affected.
+
 ## [0.10.6] - 2026-12-06
 
 ### Added
