@@ -211,7 +211,8 @@ def connect(path):
     conn = sqlite3.connect(path, timeout=30)
     conn.row_factory = sqlite3.Row
     try:
-        conn.execute('PRAGMA journal_mode=WAL')
+        if str(conn.execute('PRAGMA journal_mode').fetchone()[0]).lower() != 'wal':
+            conn.execute('PRAGMA journal_mode=WAL')
     except sqlite3.DatabaseError:
         pass
     conn.execute('PRAGMA synchronous=NORMAL')
@@ -219,7 +220,24 @@ def connect(path):
     return conn
 
 
+def schema_current(conn):
+    """True when the tables and columns are there as this version wants them: then nothing has to be written."""
+    try:
+        if conn.execute('PRAGMA user_version').fetchone()[0] != SCHEMA_VERSION:
+            return False
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        if not {'tracks', 'folders', 'scans', 'rootinfo', 'exclusions'} <= tables:
+            return False
+        columns = {row[1] for row in conn.execute('PRAGMA table_info(scans)')}
+        return {'walk_seconds', 'read_seconds', 'threads'} <= columns
+    except sqlite3.DatabaseError:
+        return False
+
+
 def init_schema(conn):
+    # a status or a check while a scan is writing must not wait for the scan's write lock just to repeat "create table if not exists"
+    if schema_current(conn):
+        return
     version = conn.execute('PRAGMA user_version').fetchone()[0]
     if 0 < version < SCHEMA_VERSION:
         # an older layout: the index is only a copy of the files, so it is simply built again by the next scan
@@ -247,6 +265,10 @@ def init_schema(conn):
     );
     CREATE INDEX IF NOT EXISTS folders_root ON folders(root);
     CREATE TABLE IF NOT EXISTS rootinfo (root TEXT PRIMARY KEY, insensitive INTEGER DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS exclusions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, scope TEXT NOT NULL, check_id TEXT NOT NULL, path TEXT NOT NULL, created REAL,
+      UNIQUE (scope, check_id, path)
+    );
     CREATE TABLE IF NOT EXISTS scans (
       id INTEGER PRIMARY KEY AUTOINCREMENT, started REAL, finished REAL, status TEXT,
       scanned INTEGER DEFAULT 0, changed INTEGER DEFAULT 0, removed INTEGER DEFAULT 0, errors INTEGER DEFAULT 0,
@@ -528,6 +550,8 @@ def _scan(req, state):
         except Exception:
             pass
 
+    last_commit = time.time()
+    committed = 0
     pool = ThreadPoolExecutor(max_workers=SCAN_THREADS)
     pending = {}
     queue = iter(todo)
@@ -556,9 +580,13 @@ def _scan(req, state):
                     store_failed(path, '%s: %s' % (type(exc).__name__, exc))
                 done += 1
                 last_path = path
-                if done % 100 == 0:
-                    conn.commit()
             now = time.time()
+            if now - last_commit > 2 or done - committed >= 100:
+                # whatever was read is saved at least every two seconds, so that saving a change in the page
+                # (an exclusion, an update after saving tags) never has to wait for a long batch to end
+                conn.commit()
+                last_commit = now
+                committed = done
             for future, path in list(pending.items()):  # a file that stalls is given up on, the scan goes on
                 began = started_at.get(path)
                 if began and now - began > READ_TIMEOUT and not future.done():
@@ -597,6 +625,7 @@ def _scan(req, state):
     conn.execute('UPDATE scans SET finished=?, status=?, scanned=?, changed=?, removed=?, errors=?, message=?, walk_seconds=?, read_seconds=?, threads=? WHERE id=?',
                  (time.time(), status, len(found), done, len(removed), errors, message, round(walk_seconds, 1), round(read_seconds, 1), SCAN_THREADS, scan_id))
     conn.commit()
+    checkpoint(conn)
     emit({'type': 'done', 'status': status, 'scanned': len(found), 'changed': done, 'removed': len(removed),
           'errors': errors, 'skipped_roots': skipped_roots, 'bad_names': len(bad_names), 'seconds': round(time.time() - started, 1),
           'walk_seconds': round(walk_seconds, 1), 'read_seconds': round(read_seconds, 1), 'threads': SCAN_THREADS})
@@ -622,6 +651,7 @@ def refresh(req):
     conn = connect(req['db'])
     roots = [r.rstrip('/') or '/' for r in req.get('roots', [])]
     changed, dirs = 0, set()
+    move_exclusions(conn, req.get('moved', []))
     for path in req.get('removed', []):
         conn.execute('DELETE FROM tracks WHERE path = ?', (path,))
         dirs.add(os.path.dirname(path))
@@ -644,6 +674,7 @@ def refresh(req):
     for dirpath in dirs:
         refresh_folder(conn, dirpath, roots)
     conn.commit()
+    checkpoint(conn)
     emit({'ok': True, 'changed': changed, 'removed': len(req.get('removed', []))})
 
 
@@ -926,6 +957,125 @@ def compute_album_typos(conn, params):
     return sorted(found.values(), key=lambda d: (d['folder'], d['name']))
 
 
+# ------------------------------------------------------------------ exclusions: results that are known to be fine
+
+EXCLUDE_SCOPES = ('track', 'folder', 'tree')   # one file / the files of one folder (an album) / a folder and everything below it
+ALL_CHECKS = '*'
+
+
+class Exclusions:
+    """What the user marked as fine. Kept in the database, so it stays after a rescan and a restart."""
+
+    def __init__(self, rows):
+        self.by_check = {}
+        for row in rows:
+            entry = self.by_check.setdefault(row['check_id'], {'track': set(), 'folder': set(), 'tree': set()})
+            entry[row['scope']].add(row['path'])
+
+    def excluded(self, check_id, path, folder):
+        for key in (check_id, ALL_CHECKS):
+            entry = self.by_check.get(key)
+            if not entry:
+                continue
+            if path is not None and path in entry['track']:
+                return True
+            if folder is not None:
+                if folder in entry['folder']:
+                    return True
+                current = folder
+                while True:
+                    if current in entry['tree']:
+                        return True
+                    parent = os.path.dirname(current)
+                    if not parent or parent == current:
+                        break
+                    current = parent
+        return False
+
+
+def load_exclusions(conn):
+    """The matcher, also available inside SQL as mtm_excluded(check, path, folder)."""
+    matcher = Exclusions(conn.execute('SELECT scope, check_id, path FROM exclusions').fetchall())
+    conn.create_function('mtm_excluded', 3, lambda check, path, folder: 1 if matcher.excluded(check, path, folder) else 0)
+    return matcher
+
+
+def known_check(check_id):
+    return check_id == ALL_CHECKS or any(item['id'] == check_id for item in QUERIES)
+
+
+def exclusion_count(conn):
+    return conn.execute('SELECT COUNT(*) FROM exclusions').fetchone()[0]
+
+
+def add_exclusions(conn, scope, check_id, paths):
+    if scope not in EXCLUDE_SCOPES:
+        fail('unknown scope: ' + str(scope))
+    if not known_check(check_id):
+        fail('unknown check: ' + str(check_id))
+    if not isinstance(paths, list) or not paths:
+        fail('nothing to exclude')
+    added = 0
+    for path in paths[:2000]:
+        if not isinstance(path, str) or not path or '\0' in path or len(path) > 4096 or not path.startswith('/'):
+            continue
+        if scope != 'track' and len(path) > 1:
+            path = path.rstrip('/')
+        cursor = conn.execute('INSERT OR IGNORE INTO exclusions (scope, check_id, path, created) VALUES (?,?,?,?)', (scope, check_id, path, time.time()))
+        added += cursor.rowcount
+    conn.commit()
+    return {'ok': True, 'added': added, 'count': exclusion_count(conn)}
+
+
+def remove_exclusions(conn, ids):
+    ids = [int(i) for i in ids if isinstance(i, (int, float)) or (isinstance(i, str) and i.isdigit())][:5000]
+    for i in range(0, len(ids), 500):
+        part = ids[i:i + 500]
+        conn.execute('DELETE FROM exclusions WHERE id IN (%s)' % ','.join('?' for _ in part), part)
+    conn.commit()
+    return {'ok': True, 'count': exclusion_count(conn)}
+
+
+def reset_exclusions(conn):
+    removed = conn.execute('DELETE FROM exclusions').rowcount
+    conn.commit()
+    return {'ok': True, 'removed': removed, 'count': 0}
+
+
+def list_exclusions(conn, limit, offset):
+    limit = max(1, min(int(limit or 200), 1000))
+    offset = max(0, int(offset or 0))
+    titles = {item['id']: item['title'] for item in QUERIES}
+    rows = []
+    for row in conn.execute('SELECT id, scope, check_id, path, created FROM exclusions ORDER BY id DESC LIMIT ? OFFSET ?', (limit, offset)):
+        data = dict(row)
+        data['check_title'] = 'All checks' if data['check_id'] == ALL_CHECKS else titles.get(data['check_id'], data['check_id'])
+        rows.append(data)
+    return {'ok': True, 'total': exclusion_count(conn), 'offset': offset, 'limit': limit, 'rows': rows}
+
+
+def move_exclusions(conn, moved):
+    """A file that this plugin renamed keeps its exclusions."""
+    for old, new in moved:
+        if isinstance(old, str) and isinstance(new, str) and old != new:
+            conn.execute("UPDATE OR IGNORE exclusions SET path = ? WHERE scope = 'track' AND path = ?", (new, old))
+
+
+def row_excluded(matcher, check_id, kind, row):
+    if kind == 'folders':
+        return matcher.excluded(check_id, None, row.get('path'))
+    if kind == 'albums':
+        return matcher.excluded(check_id, None, row.get('folder'))
+    return matcher.excluded(check_id, row.get('path'), row.get('folder'))
+
+
+def exclude_wrap(sql, args, kind, check_id):
+    """Leaves out what is excluded: the checks, their totals and their pages all go through here."""
+    if kind == 'folders':
+        return 'SELECT * FROM (%s) r WHERE NOT mtm_excluded(?, NULL, r.path) ORDER BY r.path' % sql, list(args) + [check_id]
+    return 'SELECT * FROM (%s) r WHERE NOT mtm_excluded(?, r.path, r.folder) ORDER BY r.folder, r.name' % sql, list(args) + [check_id]
+
+
 QUERIES = define_queries()
 
 
@@ -976,30 +1126,41 @@ def run_query(conn, qid, params, limit, offset):
     item = find_query(qid)
     limit = max(1, min(int(limit or 200), 1000))
     offset = max(0, int(offset or 0))
+    matcher = load_exclusions(conn)
     if 'compute' in item:
-        rows = item['compute'](conn, params or {})
+        rows = [r for r in item['compute'](conn, params or {}) if not row_excluded(matcher, qid, item['kind'], r)]
         return {'id': qid, 'kind': item['kind'], 'title': item['title'], 'total': len(rows), 'offset': offset, 'limit': limit, 'rows': rows[offset:offset + limit]}
     sql, args = item['run'](params or {})
+    sql, args = exclude_wrap(sql, args, item['kind'], qid)
     total = conn.execute('SELECT COUNT(*) FROM (%s)' % sql, args).fetchone()[0]
-    limit = max(1, min(int(limit or 200), 1000))
-    offset = max(0, int(offset or 0))
     rows = [format_row(item, r) for r in conn.execute(sql + ' LIMIT ? OFFSET ?', args + [limit, offset])]
     return {'id': qid, 'kind': item['kind'], 'title': item['title'], 'total': total, 'offset': offset, 'limit': limit, 'rows': rows}
 
 
 def summary(conn):
     counts = {}
+    matcher = load_exclusions(conn)
     for item in QUERIES:
         if 'compute' in item:
-            counts[item['id']] = len(item['compute'](conn, {}))
+            counts[item['id']] = len([r for r in item['compute'](conn, {}) if not row_excluded(matcher, item['id'], item['kind'], r)])
             continue
         sql, args = item['run']({})
+        sql, args = exclude_wrap(sql, args, item['kind'], item['id'])
         counts[item['id']] = conn.execute('SELECT COUNT(*) FROM (%s)' % sql, args).fetchone()[0]
     return counts
 
 
+def checkpoint(conn):
+    """Move everything from the write-ahead log into library.db itself, so the one file is complete."""
+    try:
+        conn.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+    except sqlite3.DatabaseError:
+        pass
+
+
 def status(conn, db):
     row = conn.execute('SELECT * FROM scans ORDER BY id DESC LIMIT 1').fetchone()
+    history = [dict(r) for r in conn.execute('SELECT * FROM scans ORDER BY id DESC LIMIT 5')]
     tracks = conn.execute('SELECT COUNT(*) FROM tracks').fetchone()[0]
     folders = conn.execute('SELECT COUNT(*) FROM folders').fetchone()[0]
     unreadable = conn.execute("SELECT COUNT(*) FROM tracks WHERE read_error != ''").fetchone()[0]
@@ -1009,7 +1170,7 @@ def status(conn, db):
     except OSError:
         pass
     return {'tracks': tracks, 'folders': folders, 'unreadable': unreadable, 'db_bytes': size,
-            'last_scan': dict(row) if row else None}
+            'last_scan': dict(row) if row else None, 'history': history, 'exclusions': exclusion_count(conn)}
 
 
 # ------------------------------------------------------------------ main
@@ -1031,11 +1192,21 @@ def main():
         refresh(req)
     elif op == 'queries':
         emit({'ok': True, 'queries': public_queries()})
+    elif op in ('exclude', 'unexclude', 'reset_exclusions', 'exclusions'):
+        conn = connect(req['db'])
+        if op == 'exclude':
+            emit(add_exclusions(conn, req.get('scope'), req.get('check'), req.get('paths')))
+        elif op == 'unexclude':
+            emit(remove_exclusions(conn, req.get('ids') or []))
+        elif op == 'reset_exclusions':
+            emit(reset_exclusions(conn))
+        else:
+            emit(list_exclusions(conn, req.get('limit'), req.get('offset')))
     elif op in ('status', 'summary', 'query'):
         db = req['db']
         if not os.path.exists(db):
             if op == 'status':
-                emit({'ok': True, 'tracks': 0, 'folders': 0, 'unreadable': 0, 'db_bytes': 0, 'last_scan': None, 'empty': True})
+                emit({'ok': True, 'tracks': 0, 'folders': 0, 'unreadable': 0, 'db_bytes': 0, 'last_scan': None, 'history': [], 'exclusions': 0, 'empty': True})
                 return
             if op == 'summary':
                 emit({'ok': True, 'counts': {}})

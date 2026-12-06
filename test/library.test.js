@@ -178,3 +178,102 @@ test('when the scan process crashes, the reason is in the job and in the log', a
   assert.ok(index.testLogger.lines.some(([level, m]) => level === 'error' && /Traceback|GeneratorExit/.test(m)));
   assert.strictEqual((await index.status()).lastScan.status, 'failed');
 });
+
+test('the index survives a restart, even a hard kill in the middle of a scan', async () => {
+  const lib = makeLibrary('libnode-kill-');
+  for (let i = 0; i < 400; i++) lib.raw(`S/${String(i).padStart(3, '0')}.flac`, 'SLOW');
+  const first = make(lib);
+  first.startScan();
+  await waitFor(() => first.jobState().done >= 150, 20000);
+  first.child.kill('SIGKILL');                       // the power goes: nothing can be tidied up
+  await waitFor(() => !first.jobState().running);
+  // "after a reboot": a new object that knows nothing, the same file on disk
+  const second = make(lib);
+  const status = await second.status();
+  assert.strictEqual(status.dbExists, true);
+  assert.strictEqual(status.dbFile, lib.db);
+  assert.ok(status.tracks >= 100 && status.tracks < 400, 'what was committed is there: ' + status.tracks);
+  assert.strictEqual(status.hasIndex, true);
+  assert.strictEqual(status.lastScan.status, 'interrupted');
+  assert.strictEqual(status.history.length, 1);
+  second.startScan();                                // carries on instead of starting over
+  await waitFor(() => !second.jobState().running, 60000);
+  assert.strictEqual(second.jobState().result.changed, 400 - status.tracks);
+  assert.strictEqual((await second.status()).tracks, 400);
+  assert.strictEqual((await second.status()).history.length, 2);
+});
+
+test('while a scan runs the status is answered from memory, without another process or the database', async () => {
+  const lib = makeLibrary('libnode-cache-');
+  for (let i = 0; i < 300; i++) lib.raw(`S/${String(i).padStart(3, '0')}.flac`, 'SLOW');
+  const index = make(lib);
+  const calls = [];
+  const original = index._run.bind(index);
+  index._run = (request, timeout) => { calls.push(request.op); return original(request, timeout); };
+  const before = await index.status();                 // nothing scanned yet: asks the database (it does not exist)
+  assert.strictEqual(before.hasIndex, false);
+  index.startScan();
+  await waitFor(() => index.jobState().phase === 'read');
+  const first = await index.status();                  // the cache is from before the scan: no process needed
+  const burst = await Promise.all(Array.from({ length: 20 }, () => index.status()));
+  assert.deepStrictEqual(calls, [], 'no process was started to answer the status');
+  assert.ok(burst.every((s) => s.job.running && s.job.phase === 'read'), 'but the live progress is in every answer');
+  assert.ok(first.job.done >= 0 && typeof first.job.idleSeconds === 'number');
+  index.stopScan();
+  await waitFor(() => !index.jobState().running);
+  const after = await index.status();                  // the scan is over: the database is asked again
+  assert.deepStrictEqual(calls, ['status']);
+  assert.ok(after.tracks > 0 && after.lastScan.status === 'cancelled');
+});
+
+test('the cached answer is dropped when files are refreshed', async () => {
+  const lib = small();
+  const index = make(lib);
+  index.startScan();
+  await waitFor(() => !index.jobState().running);
+  assert.strictEqual((await index.status()).tracks, 2);
+  lib.track('A/03 Three.flac', Object.assign({ title: 'Three' }, GOOD));
+  await index.refresh({ items: [{ path: lib.abs('A/03 Three.flac') }] });
+  assert.strictEqual((await index.status()).tracks, 3);
+});
+
+test('exclusions through the Node side: kept in the index, counted in the status, also while a scan runs', async () => {
+  const lib = small();
+  const index = make(lib);
+  index.startScan();
+  await waitFor(() => !index.jobState().running);
+  assert.strictEqual((await index.status()).exclusions, 0);
+  const done = await index.exclude({ scope: 'folder', check: 'titles_suspect', paths: [lib.abs('A')] });
+  assert.deepStrictEqual([done.added, done.count], [1, 1]);
+  assert.strictEqual((await index.query({ id: 'titles_suspect' })).total, 0);
+  assert.strictEqual((await index.status()).exclusions, 1);
+  assert.strictEqual((await index.exclusions({})).rows[0].check_title, 'Possible wrong track titles');
+  // "after a restart": a new object, the same file
+  const fresh = make(lib);
+  assert.strictEqual((await fresh.query({ id: 'titles_suspect' })).total, 0);
+  assert.strictEqual((await fresh.status()).exclusions, 1);
+  const reset = await fresh.resetExclusions();
+  assert.deepStrictEqual([reset.removed, reset.count], [1, 0]);
+  assert.strictEqual((await fresh.query({ id: 'titles_suspect' })).total, 1);
+  // without an index there is nothing to list or to reset
+  const empty = make(makeLibrary('libnode-noindex-'));
+  assert.deepStrictEqual([(await empty.exclusions({})).total, (await empty.resetExclusions()).removed, (await empty.unexclude([1])).count], [0, 0, 0]);
+});
+
+test('the exclusion count in the status follows changes while a scan is running', async () => {
+  const lib = makeLibrary('libnode-excl-scan-');
+  lib.track('A/01.flac', Object.assign({ title: '01 - One' }, GOOD));
+  for (let i = 0; i < 8; i++) lib.raw(`S/${i}.flac`, 'HANG');     // keeps the scan running until the test stops it
+  const index = make(lib);
+  index.startScan();
+  await waitFor(() => index.jobState().phase === 'read');
+  await index.status();                                           // fills the memory copy
+  const calls = [];
+  const original = index._run.bind(index);
+  index._run = (request, timeout) => { calls.push(request.op); return original(request, timeout); };
+  await index.exclude({ scope: 'track', check: '*', paths: [lib.abs('A/01.flac')] });
+  assert.strictEqual((await index.status()).exclusions, 1, 'the page sees the new count at once');
+  assert.deepStrictEqual(calls, ['exclude'], 'and still without asking the database again');
+  index.stopScan();
+  await waitFor(() => !index.jobState().running);
+});

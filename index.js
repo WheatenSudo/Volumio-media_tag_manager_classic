@@ -297,11 +297,22 @@ class ControllerMediaTagManager {
     return this.rw.restore().catch((err) => this._log('warn', 'restore failed: ' + err.message)).then(() => server.start(port)).then(() => {
       this.server = server;
       this._log('info', 'Web interface listening on port ' + port);
+      this._logLibrary();
       this._scheduleLibraryScan();
     }).catch((err) => {
       this.tags.stop();
       throw err;
     });
+  }
+
+  /** One line in the log: where the library index is and what it holds (to see whether it survived a restart). */
+  _logLibrary() {
+    const library = this.library;
+    if (!library) return;
+    library.status().then((s) => {
+      if (!s.dbExists) this._log('info', 'Library index: no file yet at ' + library.dbFile + ' (scan the library in the tag manager)');
+      else this._log('info', 'Library index: ' + library.dbFile + ' holds ' + s.tracks + ' tracks in ' + s.folders + ' folders; last scan: ' + (s.lastScan ? s.lastScan.status + ' ' + new Date(s.lastScan.started * 1000).toISOString() : 'none'));
+    }).catch((err) => this._log('warn', 'Library index at ' + library.dbFile + ' could not be read: ' + err.message));
   }
 
   /** Optional: look for files that changed outside this plugin, a minute after the plugin started. */

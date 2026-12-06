@@ -550,3 +550,210 @@ test('an index made by an earlier 0.10 version keeps its data and gains the timi
   assert.deepStrictEqual([again.status, again.changed, status(lib).tracks], ['finished', 0, 8]);
   assert.strictEqual(status(lib).last_scan.threads, 6);
 });
+
+// ------------------------------------------------------------------ the index is kept
+
+test('the status keeps the last scans, and a stopped scan leaves the one file complete', async () => {
+  const lib = sample();
+  for (let i = 0; i < 6; i++) scan(lib, { full: i === 5 });
+  const s = status(lib);
+  assert.strictEqual(s.history.length, 5, 'the five newest scans');
+  assert.ok(s.history[0].id > s.history[1].id);
+  assert.deepStrictEqual([s.history[0].status, s.history[0].changed, s.history[1].changed], ['finished', 8, 0]);
+  assert.strictEqual(s.last_scan.id, s.history[0].id);
+  // after a stopped scan nothing is left behind in a separate log file: library.db alone has everything
+  const slow = makeLibrary('libidx-wal-');
+  for (let i = 0; i < 300; i++) slow.raw(`S/${String(i).padStart(3, '0')}.flac`, 'SLOW');
+  const child = spawn('python3', [SCRIPT], { env: env(), stdio: ['pipe', 'pipe', 'pipe'] });
+  let sentTerm = false;
+  child.stdout.on('data', (d) => {
+    if (!sentTerm && d.toString().includes('"read"')) { sentTerm = true; setTimeout(() => child.kill('SIGTERM'), 500); }
+  });
+  child.stdin.end(JSON.stringify({ op: 'scan', db: slow.db, roots: [slow.root] }));
+  await new Promise((resolve) => child.on('close', resolve));
+  const wal = slow.db + '-wal';
+  assert.ok(!fs.existsSync(wal) || fs.statSync(wal).size === 0, 'no unwritten data in the log file');
+  const copy = path.join(slow.base, 'copy.db');
+  fs.copyFileSync(slow.db, copy);                         // only the one file is copied
+  assert.ok(py({ op: 'status', db: copy }).last.tracks > 0);
+});
+
+// ------------------------------------------------------------------ asking while a scan writes
+
+test('a status, a check or a summary does not wait for a scan that is writing', async () => {
+  const lib = sample();
+  scan(lib);
+  // another process holds the write lock for a few seconds, like a scan in the middle of a batch
+  const holder = spawn('python3', ['-c', `import sqlite3, time, sys
+c = sqlite3.connect(${JSON.stringify(lib.db)}, timeout=30)
+c.execute("BEGIN IMMEDIATE")
+c.execute("INSERT OR REPLACE INTO rootinfo (root, insensitive) VALUES ('/held', 0)")
+print("locked", flush=True)
+time.sleep(5)
+c.commit()`], { stdio: ['ignore', 'pipe', 'pipe'] });
+  await new Promise((resolve) => holder.stdout.once('data', resolve));
+  const started = Date.now();
+  const answers = [status(lib), query(lib, 'missing_artist'), py({ op: 'summary', db: lib.db }).last, query(lib, 'albums_typos')];
+  const took = Date.now() - started;
+  assert.ok(answers.every((a) => a && a.ok), JSON.stringify(answers));
+  assert.strictEqual(answers[0].tracks, 8);
+  assert.ok(took < 3500, `the answers took ${took} ms: they waited for the writer`);
+  await new Promise((resolve) => holder.on('close', resolve));
+});
+
+test('an index that is already in the current layout is opened without writing to it', () => {
+  const lib = sample();
+  scan(lib);
+  const before = fs.statSync(lib.db).mtimeMs;
+  const walBefore = fs.existsSync(lib.db + '-wal') ? fs.statSync(lib.db + '-wal').size : 0;
+  for (let i = 0; i < 3; i++) status(lib);
+  assert.strictEqual(fs.statSync(lib.db).mtimeMs, before);
+  assert.strictEqual(fs.existsSync(lib.db + '-wal') ? fs.statSync(lib.db + '-wal').size : 0, walBefore);
+});
+
+// ------------------------------------------------------------------ exclusions: results that are known to be fine
+
+const exclude = (lib, scope, check, paths) => py({ op: 'exclude', db: lib.db, scope, check, paths }).last;
+const listExcluded = (lib) => py({ op: 'exclusions', db: lib.db }).last;
+const where = (lib, rows) => rows.map((r) => path.relative(lib.root, r.path));
+
+function exclusionLibrary() {
+  const lib = makeLibrary('libidx-excl-');
+  const bad = (n) => ({ title: `0${n} - Song`, artist: 'Band', album: 'Album', albumartist: 'Band', tracknumber: String(n), date: '1999', genre: 'Rock' });
+  // "Band" and "Band2" start the same: excluding one must not hide the other
+  ['Band/One', 'Band/One/Bonus', 'Band2/One', 'Other'].forEach((dir) => [1, 2].forEach((n) => lib.track(`${dir}/0${n}.flac`, bad(n))));
+  lib.track('Band/Two/01.flac', Object.assign(bad(1), { artist: '' }));
+  scan(lib);
+  return lib;
+}
+
+test('excluding a track leaves it out of that check only', () => {
+  const lib = exclusionLibrary();
+  assert.strictEqual(query(lib, 'titles_suspect').total, 9);
+  const answer = exclude(lib, 'track', 'titles_suspect', [lib.abs('Band/One/01.flac')]);
+  assert.deepStrictEqual([answer.ok, answer.added, answer.count], [true, 1, 1]);
+  const rows = query(lib, 'titles_suspect');
+  assert.strictEqual(rows.total, 8);
+  assert.ok(!where(lib, rows.rows).includes(path.join('Band', 'One', '01.flac')));
+  assert.ok(where(lib, rows.rows).includes(path.join('Band', 'One', '02.flac')), 'the other tracks stay');
+  assert.strictEqual(query(lib, 'missing_artist').total, 1, 'another check is not affected');
+  assert.strictEqual(py({ op: 'summary', db: lib.db }).last.counts.titles_suspect, 8);
+});
+
+test('excluding for all checks leaves it out everywhere', () => {
+  const lib = exclusionLibrary();
+  assert.deepStrictEqual(where(lib, query(lib, 'missing_artist').rows), [path.join('Band', 'Two', '01.flac')]);
+  exclude(lib, 'track', '*', [lib.abs('Band/Two/01.flac')]);
+  assert.strictEqual(query(lib, 'missing_artist').total, 0);
+  assert.ok(!where(lib, query(lib, 'titles_suspect').rows).includes(path.join('Band', 'Two', '01.flac')));
+  assert.ok(py({ op: 'summary', db: lib.db }).last.counts.missing_artist === 0);
+});
+
+test('an album (the folder) and a folder with everything below it', () => {
+  const lib = exclusionLibrary();
+  exclude(lib, 'folder', 'titles_suspect', [lib.abs('Band/One')]);
+  let left = where(lib, query(lib, 'titles_suspect', {}, 1000).rows);
+  assert.ok(!left.some((p) => p.startsWith(path.join('Band', 'One') + path.sep) && !p.includes('Bonus')), 'the folder itself is out');
+  assert.ok(left.some((p) => p.includes('Bonus')), 'a sub-folder is not part of the album');
+  exclude(lib, 'tree', 'titles_suspect', [lib.abs('Band')]);
+  left = where(lib, query(lib, 'titles_suspect', {}, 1000).rows);
+  assert.deepStrictEqual(left.sort(), [path.join('Band2', 'One', '01.flac'), path.join('Band2', 'One', '02.flac'), path.join('Other', '01.flac'), path.join('Other', '02.flac')],
+    'everything below Band is out, and Band2 and Other are not');
+});
+
+test('exclusions work for folder results, album results and the computed checks', () => {
+  const lib = makeLibrary('libidx-excl-kinds-');
+  [1, 2, 4, 5].forEach((n) => lib.track(`Gap/0${n}.flac`, { title: 'T' + n, artist: 'A', albumartist: 'A', album: 'Gap Album', tracknumber: String(n) }));
+  [1, 2, 4, 5].forEach((n) => lib.track(`Other/Gap2/0${n}.flac`, { title: 'T' + n, artist: 'A', albumartist: 'A', album: 'Gap Album 2', tracknumber: String(n) }));
+  [1, 2, 3].forEach((n) => lib.track(`Road/0${n}.flac`, { title: 'T' + n, artist: 'Fab', albumartist: 'Fab', album: 'Abbey Road', tracknumber: String(n) }));
+  [1, 2].forEach((n) => lib.track(`Road2/0${n}.flac`, { title: 'T' + n, artist: 'Fab', albumartist: 'Fab', album: 'Abbey Raod', tracknumber: String(n) }));
+  [1, 2, 3, 4, 5].forEach((n) => lib.track(`Road3/0${n}.flac`, { title: 'T' + n, artist: 'Fab', albumartist: 'Fab', album: 'Abbey Road', tracknumber: String(n) }));
+  lib.image('Road/folder.jpg', 100);
+  scan(lib);
+  const albums = () => query(lib, 'albums_missing_tracks').rows.map((r) => r.album);
+  assert.deepStrictEqual(albums(), ['Gap Album', 'Gap Album 2']);
+  exclude(lib, 'folder', 'albums_missing_tracks', [lib.abs('Gap')]);
+  assert.deepStrictEqual(albums(), ['Gap Album 2']);
+  exclude(lib, 'tree', 'albums_missing_tracks', [lib.abs('Other')]);
+  assert.deepStrictEqual(albums(), []);
+  assert.strictEqual(py({ op: 'summary', db: lib.db }).last.counts.albums_missing_tracks, 0);
+
+  const noImage = () => query(lib, 'folders_no_image').rows.map((r) => path.relative(lib.root, r.path)).sort();
+  assert.deepStrictEqual(noImage(), ['Gap', 'Other/Gap2', 'Road2', 'Road3']);
+  exclude(lib, 'folder', 'folders_no_image', [lib.abs('Road2')]);
+  exclude(lib, 'tree', 'folders_no_image', [lib.abs('Other')]);
+  assert.deepStrictEqual(noImage(), ['Gap', 'Road3']);
+  assert.strictEqual(query(lib, 'folders_no_image').total, 2);
+
+  const typos = () => where(lib, query(lib, 'albums_typos').rows);
+  assert.deepStrictEqual(typos(), [path.join('Road2', '01.flac'), path.join('Road2', '02.flac')]);
+  exclude(lib, 'track', 'albums_typos', [lib.abs('Road2/01.flac')]);
+  assert.deepStrictEqual(typos(), [path.join('Road2', '02.flac')]);
+  exclude(lib, 'folder', '*', [lib.abs('Road2')]);
+  assert.deepStrictEqual(typos(), []);
+});
+
+test('exclusions are kept when the library is scanned again, also when everything is read again', () => {
+  const lib = exclusionLibrary();
+  exclude(lib, 'folder', 'titles_suspect', [lib.abs('Other')]);
+  exclude(lib, 'track', 'titles_suspect', [lib.abs('Band2/One/01.flac')]);
+  const before = query(lib, 'titles_suspect').total;
+  scan(lib);
+  scan(lib, { full: true });
+  assert.strictEqual(query(lib, 'titles_suspect').total, before);
+  assert.strictEqual(listExcluded(lib).total, 2);
+  // and when a file is changed or removed: the exclusion simply no longer matches anything
+  fs.rmSync(lib.abs('Band2/One/01.flac'));
+  scan(lib);
+  assert.strictEqual(query(lib, 'titles_suspect').total, before, 'the file was excluded, so one file less changes nothing');
+});
+
+test('what is excluded can be listed, included again one by one, or reset', () => {
+  const lib = exclusionLibrary();
+  exclude(lib, 'track', 'titles_suspect', [lib.abs('Band/One/01.flac'), lib.abs('Band/One/02.flac')]);
+  exclude(lib, 'tree', '*', [lib.abs('Other')]);
+  exclude(lib, 'folder', 'missing_artist', [lib.abs('Band/Two')]);
+  assert.strictEqual(exclude(lib, 'track', 'titles_suspect', [lib.abs('Band/One/01.flac')]).added, 0, 'the same exclusion is only stored once');
+  const list = listExcluded(lib);
+  assert.deepStrictEqual([list.total, list.rows.length], [4, 4]);
+  assert.deepStrictEqual(list.rows.map((r) => [r.scope, r.check_title]), [['folder', 'Missing artist'], ['tree', 'All checks'], ['track', 'Possible wrong track titles'], ['track', 'Possible wrong track titles']], 'newest first, with the name of the check');
+  assert.strictEqual(py({ op: 'status', db: lib.db }).last.exclusions, 4);
+  const hidden = query(lib, 'titles_suspect').total;
+  const one = py({ op: 'unexclude', db: lib.db, ids: [list.rows[2].id] }).last;
+  assert.deepStrictEqual([one.ok, one.count], [true, 3]);
+  assert.strictEqual(query(lib, 'titles_suspect').total, hidden + 1);
+  const reset = py({ op: 'reset_exclusions', db: lib.db }).last;
+  assert.deepStrictEqual([reset.removed, reset.count], [3, 0]);
+  assert.strictEqual(listExcluded(lib).total, 0);
+  assert.strictEqual(query(lib, 'titles_suspect').total, 9);
+  assert.strictEqual(query(lib, 'missing_artist').total, 1);
+});
+
+test('a track that this plugin renamed keeps its exclusion', () => {
+  const lib = exclusionLibrary();
+  exclude(lib, 'track', 'titles_suspect', [lib.abs('Band/One/01.flac')]);
+  fs.renameSync(lib.abs('Band/One/01.flac'), lib.abs('Band/One/Renamed.flac'));
+  py({ op: 'refresh', db: lib.db, roots: [lib.root], items: [{ path: lib.abs('Band/One/Renamed.flac') }], removed: [lib.abs('Band/One/01.flac')], moved: [[lib.abs('Band/One/01.flac'), lib.abs('Band/One/Renamed.flac')]] });
+  assert.ok(!where(lib, query(lib, 'titles_suspect', {}, 1000).rows).includes(path.join('Band', 'One', 'Renamed.flac')));
+  assert.strictEqual(listExcluded(lib).rows[0].path, lib.abs('Band/One/Renamed.flac'));
+});
+
+test('wrong exclusion requests are refused', () => {
+  const lib = exclusionLibrary();
+  const bad = (request) => py(Object.assign({ op: 'exclude', db: lib.db, scope: 'track', check: 'titles_suspect', paths: [lib.abs('Other/01.flac')] }, request)).last;
+  assert.match(bad({ scope: 'everything' }).message, /unknown scope/);
+  assert.match(bad({ check: 'nonsense' }).message, /unknown check/);
+  assert.match(bad({ paths: [] }).message, /nothing to exclude/);
+  assert.strictEqual(bad({ paths: ['relative/path.flac', '', 5, 'x\0y'] }).added, 0);
+  assert.strictEqual(listExcluded(lib).total, 0);
+  assert.strictEqual(bad({}).added, 1);
+});
+
+test('an index from before the exclusions existed gets the table and keeps its tracks', () => {
+  const lib = sample();
+  scan(lib);
+  spawnSync('python3', ['-c', `import sqlite3; c = sqlite3.connect(${JSON.stringify(lib.db)}); c.execute("DROP TABLE exclusions"); c.commit()`]);
+  const answer = exclude(lib, 'track', '*', [lib.abs('Other/song.flac')]);   // opens the old layout, adds the table
+  assert.deepStrictEqual([answer.ok, answer.added, status(lib).tracks], [true, 1, 8]);
+  assert.strictEqual(scan(lib).changed, 0, 'no rebuild');
+});

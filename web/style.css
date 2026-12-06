@@ -197,22 +197,24 @@ button.libcheck { display: flex; justify-content: space-between; align-items: ce
 button.libcheck.active { border-color: var(--accent); background: var(--hover); }
 button.libcheck .count { color: var(--muted); font-variant-numeric: tabular-nums; }
 button.libcheck .count.zero { opacity: .55; }
-.libresults { overflow: auto; padding: 12px 16px 24px; min-width: 0; }
+.libresults { display: flex; flex-direction: column; overflow: hidden; padding: 12px 16px 16px; min-width: 0; min-height: 0; }
+.libresults > * { flex: none; }
 .libresulthead h3 { margin: 0 0 4px; font-size: 15px; }
 .libresulthead .hint { margin: 0 0 8px; }
 .libresulthead .btnrow, .libresults > .btnrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
 .libparam { display: inline-flex; align-items: center; gap: 8px; }
 .libparam select { width: auto; }
 .libclean { color: var(--ok); }
+.libresults > .libtablewrap { flex: 1 1 auto; min-height: 0; }
 .libtablewrap { overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
-table.libtable { width: 100%; border-collapse: collapse; font-size: 13px; table-layout: auto; }
-table.libtable th, table.libtable td { white-space: normal; overflow: visible; text-overflow: clip; max-width: none; }
+table.libtable { width: 100%; border-collapse: collapse; font-size: 13px; table-layout: fixed; }
+table.libtable th, table.libtable td { white-space: normal; overflow: visible; text-overflow: clip; max-width: none; overflow-wrap: anywhere; }
 table.libtable th { position: sticky; top: 0; text-align: left; padding: 6px 10px; color: var(--muted); background: var(--surface); border-bottom: 1px solid var(--border); }
 table.libtable td { padding: 6px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
 table.libtable td.empty { color: var(--muted); }
 table.libtable td.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 table.libtable td.folder { word-break: break-all; }
-table.libtable td.why { color: var(--muted); min-width: 160px; }
+table.libtable td.why { color: var(--muted); }
 tr.libresult { cursor: pointer; }
 tr.libresult:hover td { background: var(--hover); }
 @media (max-width: 900px) {
@@ -221,3 +223,17 @@ tr.libresult:hover td { background: var(--hover); }
 }
 
 .libwarn { color: var(--danger); }
+
+.libhistory { margin-top: 6px; }
+.libhistory summary { cursor: pointer; color: var(--muted); }
+
+/* result tables: the columns share the width, so nothing is cut off at the left or the right */
+table.libtable .c-title { width: 17%; } table.libtable .c-artist { width: 11%; } table.libtable .c-album { width: 13%; }
+table.libtable .c-num { width: 62px; } table.libtable .c-folder { width: 28%; } table.libtable .c-why { width: 15%; }
+table.libtable .c-exclude { width: 150px; } table.libtable .c-scope { width: 120px; } table.libtable .c-check { width: 20%; }
+table.libtable td.exclude { white-space: normal; }
+select.libexclude { width: 100%; font-size: 12px; }
+.libcheckbox { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--muted); }
+.libcheckbox input { width: auto; }
+#libexcl.active { border-color: var(--accent); }
+.libmore { margin-top: 8px; }

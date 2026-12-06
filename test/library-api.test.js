@@ -47,6 +47,14 @@ class SpyLibrary {
   }
   stopScan() { this.calls.push(['stopScan']); return true; }
   refresh(args) { this.calls.push(['refresh', args]); return Promise.resolve(); }
+  async exclusions(args) { this.calls.push(['exclusions', args]); return { ok: true, total: 1, rows: [{ id: 7, scope: 'track', check_id: '*', check_title: 'All checks', path: '/x' }] }; }
+  async exclude(args) {
+    this.calls.push(['exclude', args]);
+    if (this.error) throw new Error(this.error);
+    return { ok: true, added: args.paths.length, count: 3 };
+  }
+  async unexclude(ids) { this.calls.push(['unexclude', ids]); return { ok: true, count: 1 }; }
+  async resetExclusions() { this.calls.push(['reset']); return { ok: true, removed: 4, count: 0 }; }
   last(kind) { return this.calls.filter((c) => c[0] === kind).pop(); }
 }
 
@@ -80,7 +88,7 @@ async function setup(t, options) {
   tags.db.set(files[1], { title: 'B', tracknumber: '2' });
   const library = options && 'library' in options ? options.library : new SpyLibrary();
   const server = new TagServer({
-    getConfig: () => ({ roots: [root], readOnly: false, autoRescan: true }),
+    getConfig: () => ({ roots: options && options.roots ? options.roots : [root], readOnly: false, autoRescan: true }),
     tags, library, journal: new Journal(path.join(base, 'journal.json')),
     logger: { info() {}, warn() {}, error() {} }, webDir: path.join(__dirname, '..', 'web')
   });
@@ -156,7 +164,7 @@ test('saving tags updates the index for the files that were saved', async (t) =>
   const { port, library, files } = await setup(t);
   const res = await request(port, 'POST', '/api/write', { items: [{ path: files[0], tags: { title: 'A!' } }] });
   assert.strictEqual(res.status, 200);
-  assert.deepStrictEqual(library.last('refresh')[1], { items: [{ path: files[0], readPath: files[0] }], removed: [] });
+  assert.deepStrictEqual(library.last('refresh')[1], { items: [{ path: files[0], readPath: files[0] }], removed: [], moved: [] });
   const before = library.calls.length;
   await request(port, 'POST', '/api/write', { items: [{ path: files[0], tags: { title: 'A!' } }], bogus: true });
   assert.ok(library.calls.length > before);
@@ -169,13 +177,15 @@ test('renaming files removes the old names from the index, undo puts them back',
   assert.ok(done.json.results.every((r) => r.ok), JSON.stringify(done.json));
   assert.deepStrictEqual(library.last('refresh')[1], {
     items: [{ path: target('Track 01.mp3'), readPath: target('Track 01.mp3') }, { path: target('Track 02.mp3'), readPath: target('Track 02.mp3') }],
-    removed: files
+    removed: files,
+    moved: [[files[0], target('Track 01.mp3')], [files[1], target('Track 02.mp3')]]
   });
   const undo = await request(port, 'POST', '/api/undo', {});
   assert.strictEqual(undo.status, 200);
   assert.deepStrictEqual(library.last('refresh')[1], {
     items: files.map((f) => ({ path: f, readPath: f })),
-    removed: [target('Track 01.mp3'), target('Track 02.mp3')]
+    removed: [target('Track 01.mp3'), target('Track 02.mp3')],
+    moved: [[target('Track 01.mp3'), files[0]], [target('Track 02.mp3'), files[1]]]
   });
   assert.ok(files.every((f) => fs.existsSync(f)));
 });
@@ -184,7 +194,7 @@ test('the paths given to the index are the ones on disk when a second mount is i
   const { server, library } = await setup(t);
   server.rw = { translate: (p) => p.replace('/NAS/', '/tagmanager-NAS/') };
   server._indexRefresh(['/x/NAS/a.flac'], ['/x/NAS/b.flac']);
-  assert.deepStrictEqual(library.last('refresh')[1], { items: [{ path: '/x/NAS/a.flac', readPath: '/x/tagmanager-NAS/a.flac' }], removed: ['/x/NAS/b.flac'] });
+  assert.deepStrictEqual(library.last('refresh')[1], { items: [{ path: '/x/NAS/a.flac', readPath: '/x/tagmanager-NAS/a.flac' }], removed: ['/x/NAS/b.flac'], moved: [] });
 });
 
 test('a library that fails never fails the save', async (t) => {
@@ -202,7 +212,7 @@ test('from a scan to a check, through the real index and the HTTP API', async (t
   lib.track('A/02 Two.flac', Object.assign({ title: '02 - Two', tracknumber: '2' }, good));
   lib.track('A/03 Three.flac', Object.assign({ title: 'Three', tracknumber: '3' }, good, { artist: '' }));
   const library = new LibraryIndex({ script: SCRIPT, dbFile: lib.db, getRoots: () => [lib.root], logger: { info() {}, warn() {}, error() {} } });
-  const { port } = await setup(t, { library });
+  const { port } = await setup(t, { library, roots: [lib.root] });
   const empty = await request(port, 'GET', '/api/library/status');
   assert.deepStrictEqual([empty.json.tracks, empty.json.hasIndex], [0, false]);
   assert.strictEqual((await request(port, 'POST', '/api/library/scan', {})).status, 200);
@@ -218,4 +228,68 @@ test('from a scan to a check, through the real index and the HTTP API', async (t
   assert.deepStrictEqual(titles.rows.map((r) => [r.name, r.reason]), [['02 Two.flac', 'Title starts with the track number']]);
   assert.strictEqual((await request(port, 'GET', '/api/library/query?id=missing_artist')).json.total, 1);
   assert.strictEqual((await request(port, 'GET', '/api/library/summary')).json.counts.missing_artist, 1);
+  // exclude the one result that is fine as it is, see it go, include it again
+  const third = lib.abs('A/03 Three.flac');
+  const done = await request(port, 'POST', '/api/library/exclude', { scope: 'track', check: 'missing_artist', paths: [third] });
+  assert.deepStrictEqual([done.status, done.json.added, done.json.count], [200, 1, 1]);
+  assert.strictEqual((await request(port, 'GET', '/api/library/query?id=missing_artist')).json.total, 0);
+  assert.strictEqual((await request(port, 'GET', '/api/library/summary')).json.counts.missing_artist, 0);
+  assert.strictEqual((await request(port, 'GET', '/api/library/status')).json.exclusions, 1);
+  const listed = (await request(port, 'GET', '/api/library/exclusions')).json;
+  assert.deepStrictEqual([listed.total, listed.rows[0].path, listed.rows[0].check_title], [1, third, 'Missing artist']);
+  assert.strictEqual((await request(port, 'POST', '/api/library/reset-exclusions', {})).json.removed, 1);
+  assert.strictEqual((await request(port, 'GET', '/api/library/query?id=missing_artist')).json.total, 1);
+});
+
+test('excluding results: only valid requests inside the music folders reach the library', async (t) => {
+  const { port, library, root, files } = await setup(t);
+  const post = (body) => request(port, 'POST', '/api/library/exclude', body);
+  const ok = await post({ scope: 'folder', check: 'titles_suspect', paths: [path.join(root, 'Album')] });
+  assert.deepStrictEqual([ok.status, ok.json.count], [200, 3]);
+  assert.deepStrictEqual(library.last('exclude')[1], { scope: 'folder', check: 'titles_suspect', paths: [path.join(root, 'Album')] });
+  assert.strictEqual((await post({ scope: 'track', check: '*', paths: [files[0]] })).status, 200);
+  assert.strictEqual((await post({ scope: 'tree', check: 'missing_artist', paths: [root] })).status, 200, 'a whole music folder');
+  const before = library.calls.length;
+  const refused = [
+    { scope: 'everything', check: 'titles_suspect', paths: [files[0]] },
+    { scope: 'track', check: 'Titles', paths: [files[0]] },
+    { scope: 'track', check: "x'; drop", paths: [files[0]] },
+    { scope: 'track', check: '*', paths: [] },
+    { scope: 'track', check: '*', paths: 'x' },
+    { scope: 'track', check: '*', paths: ['/etc/passwd'] },
+    { scope: 'track', check: '*', paths: [root + '-other/x.flac'] },     // starts like the music folder, is not inside it
+    { scope: 'track', check: '*', paths: [files[0], '/etc/passwd'] },
+    { scope: 'track', check: '*', paths: [files[0] + '\u0000'] },
+    { scope: 'track', check: '*', paths: Array.from({ length: 501 }, () => files[0]) },
+    { scope: 'track', check: '*' },
+    {}
+  ];
+  for (const body of refused) assert.strictEqual((await post(body)).status, 400, JSON.stringify(body).slice(0, 80));
+  assert.strictEqual(library.calls.length, before, 'none of them reached the library');
+  library.error = 'unknown check: nope';
+  assert.strictEqual((await post({ scope: 'track', check: 'nope_nope', paths: [files[0]] })).status, 400);
+  library.error = 'database is locked';
+  assert.strictEqual((await post({ scope: 'track', check: '*', paths: [files[0]] })).status, 500);
+});
+
+test('the list of exclusions, including again and the reset', async (t) => {
+  const { port, library } = await setup(t);
+  const list = await request(port, 'GET', '/api/library/exclusions?limit=99999&offset=-3');
+  assert.strictEqual(list.json.rows[0].check_title, 'All checks');
+  assert.deepStrictEqual(library.last('exclusions')[1], { limit: 1000, offset: 0 });
+  await request(port, 'GET', '/api/library/exclusions?limit=50&offset=100');
+  assert.deepStrictEqual(library.last('exclusions')[1], { limit: 50, offset: 100 });
+  const include = await request(port, 'POST', '/api/library/include', { ids: [3, 4] });
+  assert.deepStrictEqual([include.status, include.json.count], [200, 1]);
+  assert.deepStrictEqual(library.last('unexclude')[1], [3, 4]);
+  await request(port, 'POST', '/api/library/include', { ids: 'all' });
+  assert.deepStrictEqual(library.last('unexclude')[1], [], 'not a list: nothing is included');
+  const reset = await request(port, 'POST', '/api/library/reset-exclusions', {});
+  assert.deepStrictEqual([reset.json.removed, reset.json.count], [4, 0]);
+  // like every change, these need the header that another website cannot send
+  const noHeader = await new Promise((resolve) => {
+    const req = http.request({ port, method: 'POST', path: '/api/library/reset-exclusions', headers: { 'Content-Type': 'text/plain' } }, (res) => resolve(res.statusCode));
+    req.end('{}');
+  });
+  assert.strictEqual(noHeader, 403);
 });

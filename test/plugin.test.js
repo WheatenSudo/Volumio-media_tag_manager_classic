@@ -151,3 +151,32 @@ test('saveConfig stores the look and accent (adding keys an old config lacks)', 
   assert.strictEqual(sent.toasts[before][0], 'error');
   assert.strictEqual(plugin._runtimeConfig().themeMode, 'manifest'); // unchanged by the rejected save
 });
+
+// ------------------------------------------------------------------ the library index after a restart
+
+test('the log says where the library index is and what it holds, also after a restart', async () => {
+  const { makeLibrary, scan } = require('./helpers/libfixture');
+  process.env.MTM_TAGTOOL = require('./helpers/libfixture').FAKE_READER;
+  const { plugin } = makePlugin();
+  plugin.config.set('port', 47000 + Math.floor(Math.random() * 2000));
+  const logs = [];
+  plugin._log = (level, message) => logs.push([level, message]);
+  const waitLog = async (pattern) => {
+    for (let i = 0; i < 100 && !logs.some(([, m]) => pattern.test(m)); i++) await new Promise((r) => setTimeout(r, 50));
+    assert.ok(logs.some(([, m]) => pattern.test(m)), 'log: ' + JSON.stringify(logs));
+  };
+  await plugin.onStart().promise;
+  await waitLog(/Library index: no file yet at .*library\.db/);
+  await plugin.onStop().promise;
+
+  // a scan made while the plugin was running (here: by hand, into the plugin's own data folder)
+  const lib = makeLibrary('plg-lib-');
+  ['A/01.flac', 'A/02.flac', 'B/01.flac'].forEach((f) => lib.track(f, { title: 'x', artist: 'a', album: 'b' }));
+  lib.db = path.join(plugin.dataDir, 'library.db');
+  assert.strictEqual(scan(lib).status, 'finished');
+
+  logs.length = 0;
+  await plugin.onStart().promise; // "after a reboot": a new LibraryIndex, the same file
+  await waitLog(/Library index: .*library\.db holds 3 tracks in 2 folders; last scan: finished/);
+  await plugin.onStop().promise;
+});

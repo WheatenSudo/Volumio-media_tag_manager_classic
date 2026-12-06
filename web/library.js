@@ -7,10 +7,16 @@ const LIB_PAGE = 200;
 const LIB_MAX_IN_LIST = 5000;
 
 const lib = {
-  open: false, status: null, queries: [], counts: {}, current: null, params: {}, timer: null, running: null
+  allChecks: false, showExclusions: false, exclusionCount: 0, exclusionRows: null, exclusionTotal: 0, error: null, view: {}, open: false, status: null, queries: [], counts: {}, current: null, params: {}, timer: null, running: null
 };
 
 const libFmt = (n) => Number(n || 0).toLocaleString();
+
+function libBytes(bytes) {
+  const n = Number(bytes || 0);
+  if (n < 1024 * 1024) return Math.max(1, Math.round(n / 1024)) + ' KB';
+  return (n / 1024 / 1024).toFixed(1) + ' MB';
+}
 
 function libWhen(seconds) {
   return seconds ? new Date(seconds * 1000).toLocaleString() : '';
@@ -43,6 +49,7 @@ function libBuildShell() {
     h('div', { class: 'libhead' },
       h('h2', {}, 'Library check'),
       h('span', { class: 'hint' }, 'Find tracks and folders that need attention, in the whole library at once.'),
+      h('button', { id: 'libexcl', title: 'Results that you marked as fine', onclick: guard(libShowExclusions) }, 'Excluded items'),
       h('button', { class: 'libclose', onclick: libClose }, 'Close')),
     h('div', { id: 'libstatus', class: 'libstatus' }),
     h('div', { class: 'libbody' },
@@ -57,23 +64,48 @@ async function libOpen() {
   panel.hidden = false;
   libBuildShell();
   libRenderStatus();
-  try {
-    const [queries, status] = await Promise.all([api('/api/library/queries'), api('/api/library/status')]);
-    lib.queries = queries.queries;
-    lib.status = status;
-  } catch (err) {
-    toast(err.message, 'error');
+  // loaded one by one: when one fails, the others are still shown, and the reason is shown too
+  const [queries, status, prefs] = await Promise.allSettled([api('/api/library/queries'), api('/api/library/status'), api('/api/prefs')]);
+  const problems = [];
+  if (queries.status === 'fulfilled') lib.queries = queries.value.queries;
+  else problems.push('The list of checks could not be loaded: ' + queries.reason.message);
+  if (status.status === 'fulfilled') lib.status = status.value;
+  else {
+    lib.status = null;
+    problems.push('The library index could not be read: ' + status.reason.message);
   }
+  lib.view = prefs.status === 'fulfilled' && prefs.value.library ? prefs.value.library : {};
+  lib.error = problems.length ? problems.join(' ') : null;
+  lib.exclusionCount = lib.status ? lib.status.exclusions || 0 : 0;
+  libRenderExclusionButton();
   libRenderStatus();
   libRenderChecks();
   libRenderResults();
   libLoadCounts();
   libPoll();
+  libReopen();
+}
+
+/** The check that was open last time is shown again, with the answer straight from the stored index. */
+async function libReopen() {
+  const view = lib.view || {};
+  if (lib.current || !view.check || !lib.status || !lib.status.hasIndex) return;
+  const q = lib.queries.find((x) => x.id === view.check);
+  if (!q) return;
+  if (q.param && view.params && q.param.options.some((o) => o.value === view.params[q.param.name])) lib.params[q.id] = { [q.param.name]: view.params[q.param.name] };
+  await libRun(q.id, 0);
+}
+
+function libRemember(id, params) {
+  const same = lib.view && lib.view.check === id && JSON.stringify(lib.view.params || {}) === JSON.stringify(params || {});
+  if (same) return;
+  lib.view = { check: id, params: Object.assign({}, params) };
+  api('/api/prefs', { library: lib.view }).catch(() => {});
 }
 
 function libClose() {
   lib.open = false;
-  clearInterval(lib.timer);
+  clearTimeout(lib.timer);
   lib.timer = null;
   $('#libpanel').hidden = true;
 }
@@ -87,31 +119,37 @@ async function libLoadCounts() {
   if (lib.open) libRenderChecks();
 }
 
+const LIB_POLL_MS = 2000;
+const LIB_LOST_AFTER = 5; // answers in a row that did not come before the page says it lost contact
+
+/** Asks for the status while a scan runs: one question at a time, the next one only after the answer (or the failure). */
 function libPoll() {
-  clearInterval(lib.timer);
+  clearTimeout(lib.timer);
   lib.timer = null;
   if (!lib.open || !lib.status || !lib.status.job || !lib.status.job.running) return;
-  lib.timer = setInterval(async () => {
+  const tick = async () => {
+    lib.timer = null;
     try {
       lib.status = await api('/api/library/status');
+      lib.failures = 0;
       lib.lostContact = false;
+      lib.lastError = '';
     } catch (err) {
       lib.failures = (lib.failures || 0) + 1;
-      if (lib.failures >= 3) {
-        lib.lostContact = true;
-        libRenderStatus();
-      }
+      lib.lastError = err.message || 'no answer';
+      if (lib.failures >= LIB_LOST_AFTER) lib.lostContact = true;
+    }
+    if (!lib.open) return;
+    libRenderStatus();
+    const running = lib.status && lib.status.job && lib.status.job.running;
+    if (running || lib.failures) {
+      lib.timer = setTimeout(tick, LIB_POLL_MS);
       return;
     }
-    lib.failures = 0;
-    libRenderStatus();
-    if (!lib.status.job.running) {
-      clearInterval(lib.timer);
-      lib.timer = null;
-      libLoadCounts();
-      if (lib.current) libRun(lib.current.id, 0);
-    }
-  }, 1500);
+    libLoadCounts();
+    if (lib.current) libRun(lib.current.id, 0);
+  };
+  lib.timer = setTimeout(tick, LIB_POLL_MS);
 }
 
 // ------------------------------------------------------------------ status and scanning
@@ -130,13 +168,31 @@ async function libStop() {
   libRenderStatus();
 }
 
+function libIndexInfo(s) {
+  if (!s.dbFile) return null;
+  return h('div', { class: 'libline hint' }, s.dbExists
+    ? 'The index is stored in ' + s.dbFile + ' (' + libBytes(s.dbBytes) + ') and is kept after a restart.'
+    : 'There is no index file yet. It will be made at ' + s.dbFile + ' by the first scan.');
+}
+
+function libHistory(s) {
+  if (!s.history || !s.history.length) return null;
+  const label = { finished: 'finished', cancelled: 'stopped', failed: 'failed', running: 'did not finish' };
+  return h('details', { class: 'libhistory' }, h('summary', {}, 'Previous scans (' + s.history.length + ')'),
+    s.history.map((r) => h('div', { class: 'libline hint' },
+      libWhen(r.started) + ': ' + (label[r.status] || r.status) + (r.finished ? ', took ' + libDuration(r.started, r.finished) : '') +
+      ', ' + libFmt(r.scanned) + ' files, ' + libFmt(r.changed) + ' read, ' + libFmt(r.removed) + ' removed' + (r.errors ? ', ' + libFmt(r.errors) + ' problems' : '') + '.')));
+}
+
 function libRenderStatus() {
   const box = $('#libstatus');
   if (!box) return;
   box.replaceChildren();
   const s = lib.status;
   if (!s) {
-    box.append('Loading…');
+    libAppend(box, lib.error ? [h('div', { class: 'libline libwarn' }, lib.error),
+      h('div', { class: 'btnrow' }, h('button', { onclick: guard(libOpen) }, 'Try again'),
+        h('span', { class: 'hint' }, 'More detail is in the log: journalctl -u volumio -n 100 --no-pager | grep -i media_tag'))] : 'Loading…');
     return;
   }
   const job = s.job || {};
@@ -149,7 +205,7 @@ function libRenderStatus() {
       reading && job.current ? h('div', { class: 'libline hint', title: job.current }, 'Now: ' + job.current.split('/').slice(-2).join('/')) : null,
       stuck ? h('div', { class: 'libline libwarn' }, 'No progress for ' + Math.round(job.idleSeconds / 60 * 10) / 10 + ' minutes. The scan may be stuck on a slow drive or a damaged file' +
         (job.current ? ' (' + job.current.split('/').pop() + ')' : '') + '. A file that takes longer than two minutes is skipped by itself; you can also stop the scan and start it again.') : null,
-      lib.lostContact ? h('div', { class: 'libline libwarn' }, 'The page lost contact with the plugin (is Volumio restarting?). It keeps trying.') : null,
+      lib.lostContact ? h('div', { class: 'libline libwarn' }, 'The page lost contact with the plugin (last answer: ' + (lib.lastError || 'none') + '). It keeps trying; the scan itself goes on.') : null,
       reading ? h('progress', { max: String(job.total || 1), value: String(job.done || 0) }) : null,
       h('button', { disabled: !!job.stopping, onclick: guard(libStop) }, job.stopping ? 'Stopping…' : 'Stop the scan'),
       h('span', { class: 'hint' }, ' You can keep working: the scan runs in the background with low priority.'));
@@ -176,7 +232,10 @@ function libRenderStatus() {
     h('div', { class: 'btnrow' },
       h('button', { class: 'primary', onclick: guard(() => libScan(false)) }, s.hasIndex ? 'Scan for new and changed files' : 'Scan the library'),
       s.hasIndex ? h('button', { onclick: guard(() => libScan(true)), title: 'Read the tags of every file again, also of files that did not change' }, 'Read everything again') : null,
-      h('span', { class: 'hint' }, 'Changes saved in this page update the index by themselves; scan after you changed files in another way.')));
+      h('span', { class: 'hint' }, 'Changes saved in this page update the index by themselves; scan after you changed files in another way.')),
+    lib.error ? h('div', { class: 'libline libwarn' }, lib.error) : null,
+    libIndexInfo(s),
+    libHistory(s));
 }
 
 // ------------------------------------------------------------------ the checks
@@ -193,7 +252,7 @@ function libRenderChecks() {
     }
     const n = lib.counts[q.id];
     nav.append(h('button', {
-      class: 'libcheck' + (lib.current && lib.current.id === q.id ? ' active' : ''),
+      class: 'libcheck' + (!lib.showExclusions && lib.current && lib.current.id === q.id ? ' active' : ''),
       title: q.description,
       onclick: guard(() => libSelect(q.id))
     }, h('span', {}, q.title), n === undefined ? null : h('span', { class: 'count' + (n ? '' : ' zero') }, libFmt(n))));
@@ -217,6 +276,7 @@ function libUrl(id, params, limit, offset) {
 }
 
 async function libRun(id, offset) {
+  lib.showExclusions = false;
   const q = lib.queries.find((x) => x.id === id);
   if (!q) return;
   const params = libParamsFor(q);
@@ -228,6 +288,7 @@ async function libRun(id, offset) {
     lib.current = { id, title: q.title, kind: data.kind, total: data.total, rows: data.rows, params: Object.assign({}, params) };
   }
   if (!Object.keys(params).length || params[q.param.name] === q.param.options[0].value) lib.counts[id] = data.total;
+  if (!offset) libRemember(id, params);
   libRenderChecks();
   libRenderResults();
 }
@@ -236,10 +297,15 @@ function libRenderResults() {
   const box = $('#libresults');
   if (!box) return;
   box.replaceChildren();
+  if (lib.showExclusions) {
+    libRenderExclusions(box);
+    return;
+  }
   const cur = lib.current;
   if (!cur) {
     box.append(h('p', { class: 'hint' }, 'Pick a check on the left. The number next to a check is how many tracks or folders it finds. ' +
-      'Click a result to open its folder, or show all found tracks in the main list to edit them there.'));
+      'Click a result to open its folder, or show all found tracks in the main list to edit them there. ' +
+      'A result that is fine as it is can be excluded with the "Exclude…" menu: it is then left out of the next runs.'));
     return;
   }
   const q = lib.queries.find((x) => x.id === cur.id);
@@ -263,7 +329,10 @@ function libRenderResults() {
       title: 'Show these tracks in the main list, so you can select and edit them there',
       onclick: guard(libShowInList)
     }, 'Show these tracks in the list' + (cur.total > LIB_MAX_IN_LIST ? ' (first ' + libFmt(LIB_MAX_IN_LIST) + ')' : '')) : null,
-    h('button', { onclick: guard(() => libRun(cur.id, 0)) }, 'Run again')));
+    h('button', { onclick: guard(() => libRun(cur.id, 0)) }, 'Run again'),
+    cur.total ? h('label', { class: 'libcheckbox', title: 'Normally an exclusion only counts for this check' },
+      h('input', { type: 'checkbox', checked: lib.allChecks, onchange: (e) => { lib.allChecks = e.target.checked; } }),
+      ' Exclude from all checks, not only this one') : null));
   box.append(head);
   if (!cur.total) {
     if (!noIndex) box.append(h('p', { class: 'libclean' }, 'Nothing found: this check is clean.'));
@@ -271,60 +340,172 @@ function libRenderResults() {
   }
   box.append(cur.kind === 'tracks' ? libTrackTable(cur.rows) : (cur.kind === 'albums' ? libAlbumTable(cur.rows) : libFolderTable(cur.rows)));
   if (shown < cur.total) {
-    box.append(h('div', { class: 'btnrow' }, h('button', {
+    box.append(h('div', { class: 'btnrow libmore' }, h('button', {
       onclick: guard(() => libRun(cur.id, shown))
     }, 'Show ' + libFmt(Math.min(LIB_PAGE, cur.total - shown)) + ' more (' + libFmt(shown) + ' of ' + libFmt(cur.total) + ' shown)')));
   }
 }
 
-function libTrackTable(rows) {
+// ------------------------------------------------------------------ the result tables
+
+const LIB_SCOPES = {
+  tracks: [['track', 'This track'], ['folder', 'This album (the folder of this track)'], ['tree', 'This folder and everything below it']],
+  folders: [['folder', 'This folder'], ['tree', 'This folder and everything below it']],
+  albums: [['folder', 'This album (folder)'], ['tree', 'This folder and everything below it']]
+};
+
+const libKeepClick = (event) => event.stopPropagation();
+
+/** The "Exclude…" menu of one result: what is chosen is left out of this check from now on. */
+function libExcludeCell(kind, row) {
+  const select = h('select', {
+    class: 'libexclude', 'aria-label': 'Exclude from this check', title: 'This is fine as it is: leave it out of the next runs',
+    onchange: guard(async () => {
+      const scope = select.value;
+      select.value = '';
+      if (scope) await libExclude(kind, row, scope);
+    })
+  }, h('option', { value: '' }, 'Exclude…'), LIB_SCOPES[kind].map(([value, label]) => h('option', { value }, label)));
+  return h('td', { class: 'exclude', onclick: libKeepClick }, select);
+}
+
+function libFolderOf(kind, row) {
+  return kind === 'folders' ? row.path : row.folder;
+}
+
+async function libExclude(kind, row, scope) {
+  const cur = lib.current;
+  const check = lib.allChecks ? '*' : cur.id;
+  const path = scope === 'track' ? row.path : libFolderOf(kind, row);
+  const reply = await api('/api/library/exclude', { scope, check, paths: [path] });
+  lib.exclusionCount = reply.count;
+  libRenderExclusionButton();
+  const covered = (r) => {
+    const folder = libFolderOf(kind, r);
+    if (scope === 'track') return r.path === path;
+    return scope === 'folder' ? folder === path : (folder === path || folder.startsWith(path + '/'));
+  };
+  cur.rows = cur.rows.filter((r) => !covered(r));
+  libRenderResults();
+  toast('Left out of ' + (lib.allChecks ? 'all checks' : '“' + cur.title + '”') + ': ' + path.split('/').slice(-2).join('/') + '. See "Excluded items" to include it again.');
+  const data = await api(libUrl(cur.id, cur.params, 1, 0));   // the real total, also for the results not loaded yet
+  cur.total = data.total;
+  libRenderResults();
+  libLoadCounts();
+}
+
+function libTable(columns, rows, build) {
   const table = h('table', { class: 'libtable' }, h('thead', {}, h('tr', {},
-    ['Title', 'Artist', 'Album', 'Track', 'Folder', 'Why'].map((t) => h('th', {}, t)))));
+    columns.map(([name, cls]) => h('th', { class: cls }, name)))));
   const body = h('tbody', {});
-  rows.forEach((r) => {
+  rows.forEach((r) => body.append(build(r)));
+  table.append(body);
+  return h('div', { class: 'libtablewrap' }, table);
+}
+
+function libTrackTable(rows) {
+  return libTable([['Title', 'c-title'], ['Artist', 'c-artist'], ['Album', 'c-album'], ['Track', 'c-num'], ['Folder', 'c-folder'], ['Why', 'c-why'], ['Exclude', 'c-exclude']], rows, (r) => {
     const rel = libRelative(r.folder, r.root);
-    body.append(h('tr', { class: 'libresult', title: r.path, onclick: guard(() => libOpenTrack(r)) },
+    return h('tr', { class: 'libresult', title: r.path, onclick: guard(() => libOpenTrack(r)) },
       h('td', { class: r.title ? '' : 'empty' }, r.title || '—'),
       h('td', { class: r.artist ? '' : 'empty' }, r.artist || '—'),
       h('td', { class: r.album ? '' : 'empty' }, r.album || '—'),
       h('td', { class: 'num' }, r.tracknumber || ''),
       h('td', { class: 'folder', title: r.folder }, rel + '/' + r.name),
-      h('td', { class: 'why' }, r.reason || '')));
+      h('td', { class: 'why' }, r.reason || ''),
+      libExcludeCell('tracks', r));
   });
-  table.append(body);
-  return h('div', { class: 'libtablewrap' }, table);
 }
 
 function libAlbumTable(rows) {
-  const table = h('table', { class: 'libtable' }, h('thead', {}, h('tr', {},
-    ['Folder', 'Album', 'Disc', 'Tracks', 'Why'].map((t) => h('th', {}, t)))));
-  const body = h('tbody', {});
-  rows.forEach((r) => {
-    body.append(h('tr', { class: 'libresult', title: r.path, onclick: guard(() => libOpenFolder(r)) },
+  return libTable([['Folder', 'c-folder'], ['Album', 'c-album'], ['Disc', 'c-num'], ['Tracks', 'c-num'], ['Why', 'c-why'], ['Exclude', 'c-exclude']], rows, (r) =>
+    h('tr', { class: 'libresult', title: r.path, onclick: guard(() => libOpenFolder(r)) },
       h('td', { class: 'folder' }, libRelative(r.folder, r.root)),
       h('td', {}, r.album),
       h('td', { class: 'num' }, r.disc || ''),
       h('td', { class: 'num' }, r.declared ? libFmt(r.have) + ' of ' + libFmt(r.declared) : libFmt(r.have)),
-      h('td', { class: 'why' }, r.reason || '')));
-  });
-  table.append(body);
-  return h('div', { class: 'libtablewrap' }, table);
+      h('td', { class: 'why' }, r.reason || ''),
+      libExcludeCell('albums', r)));
 }
 
 function libFolderTable(rows) {
-  const table = h('table', { class: 'libtable' }, h('thead', {}, h('tr', {},
-    ['Folder', 'Tracks', 'Cover in tags', 'Folder image', 'Why'].map((t) => h('th', {}, t)))));
-  const body = h('tbody', {});
-  rows.forEach((r) => {
-    body.append(h('tr', { class: 'libresult', title: r.path, onclick: guard(() => libOpenFolder(r)) },
+  return libTable([['Folder', 'c-folder'], ['Tracks', 'c-num'], ['Cover in tags', 'c-num'], ['Folder image', 'c-album'], ['Why', 'c-why'], ['Exclude', 'c-exclude']], rows, (r) =>
+    h('tr', { class: 'libresult', title: r.path, onclick: guard(() => libOpenFolder(r)) },
       h('td', { class: 'folder' }, libRelative(r.path, r.root)),
       h('td', { class: 'num' }, libFmt(r.audio_count)),
       h('td', { class: 'num' }, libFmt(r.with_cover) + ' / ' + libFmt(r.audio_count)),
       h('td', {}, r.volumio_image || (r.images.length ? '(other names)' : '—')),
-      h('td', { class: 'why' }, r.reason || '')));
-  });
-  table.append(body);
-  return h('div', { class: 'libtablewrap' }, table);
+      h('td', { class: 'why' }, r.reason || ''),
+      libExcludeCell('folders', r)));
+}
+
+// ------------------------------------------------------------------ the excluded items
+
+function libRenderExclusionButton() {
+  const button = $('#libexcl');
+  if (!button) return;
+  button.textContent = 'Excluded items' + (lib.exclusionCount ? ' (' + libFmt(lib.exclusionCount) + ')' : '');
+  button.classList.toggle('active', !!lib.showExclusions);
+}
+
+async function libShowExclusions() {
+  lib.showExclusions = true;
+  lib.exclusionRows = null;
+  libRenderExclusionButton();
+  libRenderChecks();
+  libRenderResults();
+  await libLoadExclusions(0);
+}
+
+async function libLoadExclusions(offset) {
+  const data = await api('/api/library/exclusions?limit=200&offset=' + offset);
+  lib.exclusionTotal = data.total;
+  lib.exclusionCount = data.total;
+  lib.exclusionRows = offset ? (lib.exclusionRows || []).concat(data.rows) : data.rows;
+  libRenderExclusionButton();
+  if (lib.showExclusions) libRenderResults();
+}
+
+async function libInclude(ids) {
+  await api('/api/library/include', { ids });
+  await libLoadExclusions(0);
+  libLoadCounts();
+}
+
+async function libResetExclusions() {
+  if (!confirm('Remove all ' + libFmt(lib.exclusionTotal) + ' exclusions? Everything that was left out shows up in the checks again.')) return;
+  const reply = await api('/api/library/reset-exclusions', {});
+  lib.exclusionCount = reply.count;
+  toast(libFmt(reply.removed) + ' exclusions removed.');
+  await libLoadExclusions(0);
+  libLoadCounts();
+}
+
+function libRenderExclusions(box) {
+  const rows = lib.exclusionRows;
+  const scopeName = { track: 'Track', folder: 'Album (folder)', tree: 'Folder and below' };
+  box.append(h('div', { class: 'libresulthead' }, h('h3', {}, 'Excluded items'),
+    h('p', { class: 'hint' }, 'Results that you marked as fine. They are left out of the checks, also in later runs and after a rescan. ' +
+      'Include an item again to see it in the checks, or reset them all.'),
+    h('div', { class: 'btnrow' },
+      h('span', {}, rows === null ? 'Loading…' : libFmt(lib.exclusionTotal) + (lib.exclusionTotal === 1 ? ' exclusion' : ' exclusions')),
+      h('button', { class: 'danger', disabled: !lib.exclusionTotal, onclick: guard(libResetExclusions) }, 'Reset all exclusions'),
+      h('button', { onclick: () => { lib.showExclusions = false; libRenderExclusionButton(); libRenderChecks(); libRenderResults(); } }, 'Back to the checks'))));
+  if (rows === null) return;
+  if (!rows.length) {
+    box.append(h('p', { class: 'hint' }, 'Nothing is excluded. Use the "Exclude…" menu of a result to leave it out of the next runs.'));
+    return;
+  }
+  box.append(libTable([['Kind', 'c-scope'], ['Left out of', 'c-check'], ['Path', 'c-folder'], ['', 'c-exclude']], rows, (r) =>
+    h('tr', { class: 'libentry', title: r.path },
+      h('td', {}, scopeName[r.scope] || r.scope),
+      h('td', {}, r.check_title),
+      h('td', { class: 'folder' }, r.path),
+      h('td', { class: 'exclude' }, h('button', { onclick: guard(() => libInclude([r.id])) }, 'Include again')))));
+  if (rows.length < lib.exclusionTotal) {
+    box.append(h('div', { class: 'btnrow libmore' }, h('button', { onclick: guard(() => libLoadExclusions(rows.length)) },
+      'Show more (' + libFmt(rows.length) + ' of ' + libFmt(lib.exclusionTotal) + ')')));
+  }
 }
 
 // ------------------------------------------------------------------ from a result to the main list
