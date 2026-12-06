@@ -1,0 +1,110 @@
+# Changelog
+
+All notable changes to **Media Tag Manager for Volumio** are listed here, newest first.
+
+Versions before 0.9.0 were development builds and are not listed (this includes an earlier variant built on the Volumio plugin SDK, which was dropped in favour of the classic plugin).
+
+## [0.10.6] - 2026-12-06
+
+### Added
+- The Library check shows where the library index is stored and how big it is, and lists the last five scans, so it is clear what was kept after a restart.
+- The Library check opens the check you used last, with its answer straight from the stored index.
+- One line in the Volumio log at plugin start says where the library index is and what it holds (`journalctl -u volumio -n 200 --no-pager | grep "Library index"`), or that there is no file yet.
+
+### Changed
+- The Library check loads the list of checks, the status and your last view separately. When one of them fails, the page says why (with a "Try again" button) and the rest stays usable, instead of showing an empty index.
+- After a scan or a stop, everything is written into the one file `library.db`, with no data left in a separate log file.
+
+### Fixed
+- A scan that is cut off (a power failure, a restart) carries on where it was instead of looking like nothing was scanned.
+
+## [0.10.5] - 2026-12-06
+
+### Changed
+- The default port of the web interface is now **6543** (it was 3456). Installs where the settings were already saved keep their saved port; change it under *Settings > Plugins > Media Tag Manager > Web interface port*.
+
+## [0.10.4] - 2026-12-06
+
+### Added
+- A **Ready-made patterns** dropdown for *Tags → file name* and *File name → tags*. For *Tags → file name* every entry shows what it gives for the first selected track, and a line under the field shows the full example with the extension.
+- An **Add a tag** dropdown that puts a placeholder (`%title`, `%artist`, `%album`, `%albumartist`, `%tracknumber`, `%discnumber`, `%date`, `%genre`, `%composer`, `%comment`, and `%ignore` for *File name → tags*) where the cursor is.
+
+### Changed
+- The two file name patterns are stored on the device (with the column widths in `prefs.json`, plus a copy in the browser), so they survive a reboot and are the same in every browser.
+- The tool boxes of the editor panel stay open or closed the way you left them, also when you select other tracks and after a reboot.
+
+## [0.10.3] - 2026-12-06
+
+### Fixed
+- The status line of a running library scan showed "nullnullnullnull" while it was looking for files.
+
+## [0.10.2] - 2026-12-06
+
+### Added
+- After a scan the page shows where the time went: finding the files, reading the tags, and how many files were read at the same time.
+
+### Changed
+- A much faster library scan: 6 files are read at the same time (set `MTM_SCAN_THREADS`, 1 to 16, to change this). Most of a scan on a network share is waiting for the NAS.
+- A file that stalls is given up on without holding up the others.
+
+## [0.10.1] - 2026-12-05
+
+### Fixed
+- A library scan stopped silently when it met a file or folder name that is not valid UTF-8 (common on old NAS files). Such names are now skipped and counted in the "last scan" line.
+- One file that cannot be read or stored no longer ends a scan.
+- A damaged MP3 tag with very many tiny frames can no longer keep a scan busy.
+
+### Added
+- A file that takes longer than two minutes to read is skipped and marked unreadable.
+- If a scan fails unexpectedly, the page says "The last scan failed" with the reason, and the details are in the log.
+- While a scan runs the page shows the file it is on, warns after 90 seconds without progress, and says when it has lost contact with the plugin.
+
+## [0.10.0] - 2026-12-05
+
+### Added
+- **Library index**: a SQLite database (`library.db`, made with Python's own `sqlite3`, nothing extra to install) with the tags of all music files below the music folders.
+  - The first scan reads every file once, in the background at low priority, and can be stopped. Later scans only read new, changed and removed files.
+  - Saving tags, renaming files and undoing a change in the plugin update the index by themselves, so no rescan is needed.
+  - A drive that is not mounted, or empty, never wipes what the index knows. Music folders that are removed from the settings are forgotten.
+  - Embedded covers and ID3 details are detected with a few seeks only, so a scan of a network share never downloads the pictures.
+- **Library check**: a new page with checks on the index.
+  - *Track titles*: empty, equal to the file name, starting with the track number or the artist, ending in a file extension, placeholders such as "Track 01", underscores, web addresses, extra spaces, ALL CAPS and "title not in the file name" (soft hints); the same title twice on one disc of a folder.
+  - *Tag encoding*: garbled accents ("CafÃ©"), replacement and control characters, a question mark inside a word, accents lost compared with the file name, ID3 text stored as Latin-1 with accents, and MP3 files with only the old ID3v1 tag.
+  - *Missing tags*: artist, album artist, album, title, track number, year, genre.
+  - *Albums*: albums with missing tracks (gaps, fewer tracks than the total in the track number such as `7/12`, a number used twice), and album names that may have typos (editions, numbers and Roman numerals are left out).
+  - *Covers*: tracks without a cover in the tags.
+  - *Cover images in the folders*, as Volumio looks for them (exact, case-sensitive names `cover`, `Cover`, `folder`, `Folder` in `.jpg`/`.png`, plus `coverart` and `albumart`): folders without a usable image, images under another name, images that may be too big (1 MB or 5 MB), a cover in the tags but no folder image, and a folder image but no cover in the tags.
+  - Click a result to open its folder. For checks that list tracks, **Show these tracks in the list** puts them from all folders in the main list so they can be selected and edited there.
+- Setting **Check for changed files after the plugin starts** (off by default).
+- New routes `/api/library/status`, `/summary`, `/queries`, `/query`, `/scan` and `/stop`.
+
+### Changed
+- A `hidden` element is now always hidden in the web page.
+
+## [0.9.2] - 2026-12-05
+
+### Added
+- The settings page is translated into 20 more languages: `nl`, `de`, `fr`, `es`, `it`, `pt`, `pt_BR`, `pl`, `ru`, `uk`, `sv`, `da`, `nb`, `fi`, `hu`, `cs`, `tr`, `ja`, `ko`, `zh_CN`, `zh_TW`. A test keeps all language files in sync with the English one.
+
+## [0.9.1] - 2026-12-05
+
+### Changed
+- The file list scrolls inside its own frame, so the horizontal scrollbar is always in view instead of at the end of a long list. The folder buttons scroll in their own small area when there are many, and the list frame is hidden until a folder is open.
+
+## [0.9.0] - 2026-12-05
+
+First full release of the classic plugin (no plugin SDK).
+
+### Added
+- A web interface served by the plugin (port 3456 at the time) for browsing music on NAS and USB storage and editing it: title, artist, album, album artist, composer, genre, year/date, track, disc and comment, for one file or many at once ("different values" is shown when files differ). MP3, FLAC, Ogg Vorbis/Opus and M4A/MP4 are editable through `python3-mutagen`; MP3 tags are saved as ID3v2.3.
+- Cover art: show, replace and remove.
+- Batch tools with a preview in the list itself (green rows with the changes marked, sticky Apply/Cancel): clean up whitespace, number tracks, find and replace (also regular expressions), file name → tags, tags → file name.
+- Undo of the last 30 changes (tags and renames).
+- Online lookup of albums and single tracks: **MusicBrainz** (retries, caching and pacing that follow its rate limits; your own contact in the User-Agent), **Deezer** (no account) and **Discogs** (with your token), with a source selector and fallbacks when a source is busy.
+- Looks that follow the Volumio interface in use: Manifest, Contemporary, Classic and Nova, plus light and browser/device modes and an optional accent colour.
+- Automatic read-write switching of drives that Volumio mounts read-only: the drive is switched to read-write when you save and back afterwards (idle timeout, and on stop, shutdown and reboot), with a second read-write mount as a fallback for network shares.
+- Loading a whole folder tree with one click (up to 5000 tracks, with progress and a stop button), header rows per album, selecting whole albums, collapse and expand all, and a Folder column.
+- Resizable columns, remembered on the device.
+- Settings: web interface port, music folders, read-only mode, update of the Volumio music library after changes, switching of read-only drives, idle minutes, look, accent colour, MusicBrainz contact, Deezer on/off and Discogs token; buttons to open the tag manager in a new tab and to rescan the music library.
+- Safety: every path is checked to be inside the music folders, changes need a custom header and JSON (so another website cannot trigger them), the Host header is checked, a content security policy is set and request bodies are limited to 16 MB.
+
