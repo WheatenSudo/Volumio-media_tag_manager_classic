@@ -23,10 +23,10 @@ Editable formats: MP3, FLAC, Ogg Vorbis/Opus, M4A/MP4. Other formats (WAV, DSF, 
 ## How it works
 
 `index.js` follows Volumio plugin API 1 (kew promises, everything started in `onStart`, undone in `onStop`).
-It runs a small HTTP server (default port **3456**) serving the web UI in `web/` and a JSON API.
+It runs a small HTTP server (default port **6543**) serving the web UI in `web/` and a JSON API.
 Tags are read and written in place by `tagtool.py`, which uses `python3-mutagen` (installed by `install.sh`).
 
-Open `http://<volumio-ip>:3456` after enabling the plugin. The settings page shows the exact address.
+Open `http://<volumio-ip>:6543` after enabling the plugin. The settings page shows the exact address.
 
 ## Install (classic Volumio plugin, no SDK)
 
@@ -99,7 +99,7 @@ The settings page of the plugin is translated in 21 languages (`i18n/strings_<co
 
 To add or correct a language: copy `i18n/strings_en.json` to `i18n/strings_<code>.json`, translate the values (not the keys), keep names such as Volumio, MusicBrainz, Deezer, Discogs, `User-Agent`, paths and examples as they are, and run `npm test`: it checks that every key is there. The translations were written without a native review, so corrections are welcome. If Volumio uses a different code for a language than the file name (for example `no` instead of `nb`), rename the file.
 
-The tag manager page itself (the web page on port 3456) is in English.
+The tag manager page itself (the web page on port 6543) is in English.
 
 ## File name patterns: Tags → file name and File name → tags
 
@@ -155,7 +155,7 @@ In the plugin settings, **Follow Volumio** (default) finds the active interface 
 
 The top of the tag manager page shows which look is used and how it was found (hover for details), and the page re-checks when you return to the tab. You can also pick a look by hand and override the accent colour (empty = the colour of the look).
 
-Troubleshooting: `cat /data/active_volumio_ui` and `curl -s http://localhost:3456/api/theme`.
+Troubleshooting: `cat /data/active_volumio_ui` and `curl -s http://localhost:6543/api/theme`.
 
 ## Opening the tag manager from Volumio
 

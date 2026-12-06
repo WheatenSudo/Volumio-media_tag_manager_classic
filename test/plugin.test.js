@@ -42,7 +42,7 @@ function makePlugin() {
   const configFile = path.join(dir, 'config.json');
   // an older install: the new keys are missing
   fs.writeFileSync(configFile, JSON.stringify({
-    port: { type: 'number', value: 3456 }, roots: { type: 'string', value: '/mnt/NAS,/media' },
+    port: { type: 'number', value: 6543 }, roots: { type: 'string', value: '/mnt/NAS,/media' },
     readOnly: { type: 'boolean', value: false }, autoRescan: { type: 'boolean', value: true }
   }));
   const strings = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'i18n', 'strings_en.json'), 'utf8'));
@@ -73,7 +73,7 @@ test('settings page has the open-in-new-tab button, a theme select and an option
   const general = ui.sections[0];
   const byId = (id) => general.content.find((c) => c.id === id);
   assert.strictEqual(byId('openNewTab').onClick.type, 'openUrl');
-  assert.match(byId('openNewTab').onClick.url, /^http:\/\/[^/]+:3456$/);
+  assert.match(byId('openNewTab').onClick.url, /^http:\/\/[^/]+:6543$/);
   assert.strictEqual(byId('openThisTab'), undefined);
   assert.deepStrictEqual(byId('themeMode').options.map((o) => o.value), ['auto', 'manifest', 'contemporary', 'classic', 'nova', 'light', 'browser']);
   assert.strictEqual(byId('themeMode').value.value, 'auto');
@@ -88,66 +88,66 @@ test('settings page has the open-in-new-tab button, a theme select and an option
   assert.ok(general.saveButton.data.includes('useDeezer') && general.saveButton.data.includes('discogsToken'));
   assert.ok(general.saveButton.data.includes('mbContact'));
   assert.ok(general.saveButton.data.includes('autoRw') && general.saveButton.data.includes('rwIdleMinutes'));
-  assert.match(general.description, /3456/);
+  assert.match(general.description, /6543/);
 });
 
 test('saveConfig stores the look and accent (adding keys an old config lacks)', async () => {
   const { plugin, sent } = makePlugin();
   plugin._stopServer = async () => {};
   plugin._startServer = async () => {};
-  await plugin.saveConfig({ port: '3456', roots: '/mnt/NAS', readOnly: false, autoRescan: true,
+  await plugin.saveConfig({ port: '6543', roots: '/mnt/NAS', readOnly: false, autoRescan: true,
     themeMode: { value: 'classic', label: 'Classic' }, accentColor: '#54c688' }).promise;
   assert.strictEqual(plugin._runtimeConfig().themeMode, 'classic');
   assert.strictEqual(plugin._runtimeConfig().accent, '84,198,136');
 
-  await plugin.saveConfig({ port: '3456', roots: '/mnt/NAS', themeMode: 'dark', accentColor: '' }).promise;
+  await plugin.saveConfig({ port: '6543', roots: '/mnt/NAS', themeMode: 'dark', accentColor: '' }).promise;
   assert.strictEqual(plugin._runtimeConfig().themeMode, 'manifest'); // the old "dark" value
   assert.strictEqual(plugin._runtimeConfig().accent, '');
 
   // the new drive-switching settings (an older settings page may not send them: they keep their value)
   assert.strictEqual(plugin._runtimeConfig().autoRw, true);
   assert.strictEqual(plugin._runtimeConfig().rwIdleMinutes, 5);
-  await plugin.saveConfig({ port: '3456', roots: '/mnt/NAS', themeMode: 'dark', accentColor: '', autoRw: false, rwIdleMinutes: '12' }).promise;
+  await plugin.saveConfig({ port: '6543', roots: '/mnt/NAS', themeMode: 'dark', accentColor: '', autoRw: false, rwIdleMinutes: '12' }).promise;
   assert.strictEqual(plugin._runtimeConfig().autoRw, false);
   assert.strictEqual(plugin._runtimeConfig().rwIdleMinutes, 12);
-  await plugin.saveConfig({ port: '3456', roots: '/mnt/NAS', themeMode: 'dark', accentColor: '' }).promise;
+  await plugin.saveConfig({ port: '6543', roots: '/mnt/NAS', themeMode: 'dark', accentColor: '' }).promise;
   assert.strictEqual(plugin._runtimeConfig().autoRw, false);
   assert.strictEqual(plugin._runtimeConfig().rwIdleMinutes, 12);
   const toastsBefore = sent.toasts.length;
-  await plugin.saveConfig({ port: '3456', roots: '/mnt/NAS', themeMode: 'dark', accentColor: '', rwIdleMinutes: '999' }).promise;
+  await plugin.saveConfig({ port: '6543', roots: '/mnt/NAS', themeMode: 'dark', accentColor: '', rwIdleMinutes: '999' }).promise;
   assert.strictEqual(sent.toasts[toastsBefore][0], 'error');
   assert.strictEqual(plugin._runtimeConfig().rwIdleMinutes, 12);
 
   // the MusicBrainz contact: an email or web address, or empty; an invalid one is refused
-  await plugin.saveConfig({ port: '3456', roots: '/mnt/NAS', themeMode: 'dark', accentColor: '', mbContact: ' me@example.org ' }).promise;
+  await plugin.saveConfig({ port: '6543', roots: '/mnt/NAS', themeMode: 'dark', accentColor: '', mbContact: ' me@example.org ' }).promise;
   assert.strictEqual(plugin._runtimeConfig().mbContact, 'me@example.org');
   const contactToasts = sent.toasts.length;
-  await plugin.saveConfig({ port: '3456', roots: '/mnt/NAS', themeMode: 'dark', accentColor: '', mbContact: 'not a contact' }).promise;
+  await plugin.saveConfig({ port: '6543', roots: '/mnt/NAS', themeMode: 'dark', accentColor: '', mbContact: 'not a contact' }).promise;
   assert.strictEqual(sent.toasts[contactToasts][0], 'error');
   assert.strictEqual(plugin._runtimeConfig().mbContact, 'me@example.org');
-  await plugin.saveConfig({ port: '3456', roots: '/mnt/NAS', themeMode: 'dark', accentColor: '' }).promise; // not sent: unchanged
+  await plugin.saveConfig({ port: '6543', roots: '/mnt/NAS', themeMode: 'dark', accentColor: '' }).promise; // not sent: unchanged
   assert.strictEqual(plugin._runtimeConfig().mbContact, 'me@example.org');
-  await plugin.saveConfig({ port: '3456', roots: '/mnt/NAS', themeMode: 'dark', accentColor: '', mbContact: '' }).promise;
+  await plugin.saveConfig({ port: '6543', roots: '/mnt/NAS', themeMode: 'dark', accentColor: '', mbContact: '' }).promise;
   assert.strictEqual(plugin._runtimeConfig().mbContact, '');
 
   // the extra lookup sources: Deezer on or off, and a Discogs token (letters and digits only)
   assert.strictEqual(plugin._runtimeConfig().useDeezer, true);
-  await plugin.saveConfig({ port: '3456', roots: '/mnt/NAS', themeMode: 'dark', accentColor: '', useDeezer: false, discogsToken: ' abcdefghij0123456789 ' }).promise;
+  await plugin.saveConfig({ port: '6543', roots: '/mnt/NAS', themeMode: 'dark', accentColor: '', useDeezer: false, discogsToken: ' abcdefghij0123456789 ' }).promise;
   assert.strictEqual(plugin._runtimeConfig().useDeezer, false);
   assert.strictEqual(plugin._runtimeConfig().discogsToken, 'abcdefghij0123456789');
   const tokenToasts = sent.toasts.length;
-  await plugin.saveConfig({ port: '3456', roots: '/mnt/NAS', themeMode: 'dark', accentColor: '', discogsToken: 'bad token!' }).promise;
+  await plugin.saveConfig({ port: '6543', roots: '/mnt/NAS', themeMode: 'dark', accentColor: '', discogsToken: 'bad token!' }).promise;
   assert.strictEqual(sent.toasts[tokenToasts][0], 'error');
   assert.strictEqual(plugin._runtimeConfig().discogsToken, 'abcdefghij0123456789');
-  await plugin.saveConfig({ port: '3456', roots: '/mnt/NAS', themeMode: 'dark', accentColor: '' }).promise; // not sent: unchanged
+  await plugin.saveConfig({ port: '6543', roots: '/mnt/NAS', themeMode: 'dark', accentColor: '' }).promise; // not sent: unchanged
   assert.strictEqual(plugin._runtimeConfig().useDeezer, false);
   assert.strictEqual(plugin._runtimeConfig().discogsToken, 'abcdefghij0123456789');
-  await plugin.saveConfig({ port: '3456', roots: '/mnt/NAS', themeMode: 'dark', accentColor: '', useDeezer: true, discogsToken: '' }).promise;
+  await plugin.saveConfig({ port: '6543', roots: '/mnt/NAS', themeMode: 'dark', accentColor: '', useDeezer: true, discogsToken: '' }).promise;
   assert.strictEqual(plugin._runtimeConfig().useDeezer, true);
   assert.strictEqual(plugin._runtimeConfig().discogsToken, '');
 
   const before = sent.toasts.length;
-  await plugin.saveConfig({ port: '3456', roots: '/mnt/NAS', themeMode: 'auto', accentColor: 'green' }).promise;
+  await plugin.saveConfig({ port: '6543', roots: '/mnt/NAS', themeMode: 'auto', accentColor: 'green' }).promise;
   assert.strictEqual(sent.toasts[before][0], 'error');
   assert.strictEqual(plugin._runtimeConfig().themeMode, 'manifest'); // unchanged by the rejected save
 });

@@ -65,10 +65,10 @@ test('batch.compute applies operations and reports only real changes', () => {
 });
 
 test('isAllowedHost rejects public names (DNS rebinding)', () => {
-  assert.ok(isAllowedHost('192.168.1.20:3456'));
-  assert.ok(isAllowedHost('volumio.local:3456'));
+  assert.ok(isAllowedHost('192.168.1.20:6543'));
+  assert.ok(isAllowedHost('volumio.local:6543'));
   assert.ok(isAllowedHost('volumio'));
-  assert.ok(isAllowedHost('[::1]:3456'));
+  assert.ok(isAllowedHost('[::1]:6543'));
   assert.ok(!isAllowedHost('evil.example.com'));
   assert.ok(!isAllowedHost(undefined));
 });

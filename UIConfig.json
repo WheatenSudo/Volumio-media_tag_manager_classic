@@ -39,7 +39,7 @@
           "description": "TRANSLATE.OPEN_NEW_TAB_DOC",
           "onClick": {
             "type": "openUrl",
-            "url": "http://volumio.local:3456"
+            "url": "http://volumio.local:6543"
           }
         },
         {
@@ -47,7 +47,7 @@
           "type": "text",
           "element": "input",
           "label": "TRANSLATE.PORT",
-          "value": 3456
+          "value": 6543
         },
         {
           "id": "roots",

@@ -212,7 +212,7 @@ class ControllerMediaTagManager {
 
   _runtimeConfig() {
     return {
-      port: parseInt(this.config.get('port'), 10) || 3456,
+      port: parseInt(this.config.get('port'), 10) || 6543,
       roots: parseRoots(this.config.get('roots')),
       readOnly: this.config.get('readOnly') === true,
       autoRescan: this.config.get('autoRescan') !== false,
