@@ -29,6 +29,13 @@ function libRelative(folder, root) {
   return folder;
 }
 
+/** parent.append that leaves out null, undefined and false: the browser's own append would print the word "null". */
+function libAppend(parent, ...kids) {
+  kids.flat().forEach((kid) => {
+    if (kid !== null && kid !== undefined && kid !== false) parent.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  });
+}
+
 // ------------------------------------------------------------------ the panel
 
 function libBuildShell() {
@@ -136,7 +143,7 @@ function libRenderStatus() {
   if (job.running) {
     const reading = job.phase === 'read';
     const stuck = job.idleSeconds > 90;
-    box.append(
+    libAppend(box,
       h('div', { class: 'libline' }, (job.full ? 'Reading every file: ' : 'Scanning: ') +
         (reading ? 'tags ' + libFmt(job.done) + ' of ' + libFmt(job.total) + ' new or changed files' : 'looking for music files, ' + libFmt(job.files) + ' found so far')),
       reading && job.current ? h('div', { class: 'libline hint', title: job.current }, 'Now: ' + job.current.split('/').slice(-2).join('/')) : null,
@@ -164,7 +171,7 @@ function libRenderStatus() {
     if (last.message) lines.push(last.message.charAt(0).toUpperCase() + last.message.slice(1) + '.');
   }
   if (job.error) lines.push('Problem: ' + job.error);
-  box.append(
+  libAppend(box,
     ...lines.map((line) => h('div', { class: 'libline' }, line)),
     h('div', { class: 'btnrow' },
       h('button', { class: 'primary', onclick: guard(() => libScan(false)) }, s.hasIndex ? 'Scan for new and changed files' : 'Scan the library'),

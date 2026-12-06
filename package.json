@@ -1,6 +1,6 @@
 {
   "name": "media_tag_manager",
-  "version": "0.10.2",
+  "version": "0.10.4",
   "description": "Browse music on USB and NAS storage and edit tags, cover art and file names from a web interface",
   "main": "index.js",
   "scripts": {

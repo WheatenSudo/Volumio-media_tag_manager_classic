@@ -32,6 +32,8 @@ const state = {
   sources: [{ id: 'musicbrainz', label: 'MusicBrainz', enabled: true, note: '' }], lookupSource: 'musicbrainz',
   virtual: null, // set while the list shows the result of a library check: { query, title, total }
   recursive: false, truncated: false, limit: 5000, loadToken: 0, loading: null, collapsed: new Set(),
+  patterns: {}, // the file name patterns the user typed: { rename, fromFilename }
+  toolsOpen: [], // the tool boxes that are open
   colWidths: {} // widths the user changed, in pixels; the rest use DEFAULT_WIDTHS
 };
 
@@ -299,6 +301,137 @@ function saveColumns() {
   }, 400);
 }
 
+const DEFAULT_PATTERN = '%tracknumber - %title';
+
+// ready-made patterns for the dropdowns of "Tags → file name" and "File name → tags"
+const RENAME_PRESETS = [
+  '%tracknumber - %title', '%tracknumber %title', '%tracknumber. %title', '%title',
+  '%artist - %title', '%tracknumber - %artist - %title', '%album - %tracknumber - %title',
+  '%artist - %album - %tracknumber - %title', '%albumartist - %album - %tracknumber - %title', '%discnumber-%tracknumber - %title'
+];
+const FROM_NAME_PRESETS = [
+  '%tracknumber - %title', '%tracknumber %title', '%tracknumber. %title', '%title',
+  '%artist - %title', '%tracknumber - %artist - %title', '%artist - %album - %tracknumber - %title', '%discnumber-%tracknumber - %title'
+];
+const PATTERN_TAGS = [
+  ['title', 'Title'], ['artist', 'Artist'], ['album', 'Album'], ['albumartist', 'Album artist'], ['tracknumber', 'Track number'],
+  ['discnumber', 'Disc number'], ['date', 'Year / date'], ['genre', 'Genre'], ['composer', 'Composer'], ['comment', 'Comment']
+];
+
+/** The same cleaning of file names as lib/fsutil.js (cleanFileName). */
+function cleanName(text) {
+  return text
+    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^\.+/, '')
+    .slice(0, 180);
+}
+
+/** What a pattern gives for these tags (as the plugin builds file names), or null when a tag is empty. */
+function exampleName(pattern, tags) {
+  let missing = false;
+  const text = String(pattern).replace(/%([a-z]+)/g, (whole, name) => {
+    if (!PATTERN_TAGS.some(([key]) => key === name)) {
+      missing = true;
+      return whole;
+    }
+    let value = String((tags && tags[name]) || '');
+    if (name === 'tracknumber' || name === 'discnumber') {
+      const n = parseInt(value.split('/')[0], 10);
+      value = Number.isFinite(n) ? String(n).padStart(2, '0') : '';
+    }
+    if (!value) missing = true;
+    return cleanName(value);
+  });
+  const result = cleanName(text);
+  return missing || !result ? null : result;
+}
+
+/**
+ * The pattern field with two dropdowns: ready-made patterns (with an example from the first selected track)
+ * and "Add a tag", which puts a placeholder where the cursor is. What is typed is kept on the device.
+ */
+function patternForm(input, presets, first, withExample, allowIgnore) {
+  const custom = '__custom';
+  const label = (pattern) => {
+    const example = withExample && first ? exampleName(pattern, first.tags) : null;
+    return example ? example + '   (' + pattern + ')' : pattern;
+  };
+  const picker = h('select', { 'aria-label': 'Ready-made patterns' },
+    presets.map((p) => h('option', { value: p }, label(p))), h('option', { value: custom }, 'Custom pattern…'));
+  const tagPicker = h('select', { 'aria-label': 'Add a tag to the pattern' }, h('option', { value: '' }, 'Add a tag…'),
+    PATTERN_TAGS.map(([key, name]) => h('option', { value: key }, name + '  (%' + key + ')')),
+    allowIgnore ? h('option', { value: 'ignore' }, 'Skip a part of the name  (%ignore)') : null);
+  const example = withExample ? h('p', { class: 'hint' }) : null;
+  const sync = () => {
+    const text = input.value.trim();
+    picker.value = presets.includes(text) ? text : custom;
+    if (!example) return;
+    const name = first ? exampleName(text, first.tags) : null;
+    const ext = first && first.name.includes('.') ? first.name.slice(first.name.lastIndexOf('.')) : '';
+    example.textContent = first
+      ? (name ? 'Example for “' + first.name + '”: ' + name + ext : 'No example: a tag used in the pattern is empty for “' + first.name + '” (such tracks are skipped).')
+      : '';
+  };
+  picker.addEventListener('change', () => {
+    if (picker.value === custom) {
+      input.focus();
+      input.select();
+      return;
+    }
+    input.value = picker.value;
+    input.dispatchEvent(new Event('input'));
+  });
+  tagPicker.addEventListener('change', () => {
+    if (!tagPicker.value) return;
+    const token = '%' + tagPicker.value;
+    const start = input.selectionStart === null || input.selectionStart === undefined ? input.value.length : input.selectionStart;
+    const end = input.selectionEnd === null || input.selectionEnd === undefined ? start : input.selectionEnd;
+    input.value = input.value.slice(0, start) + token + input.value.slice(end);
+    input.focus();
+    input.setSelectionRange(start + token.length, start + token.length);
+    tagPicker.value = '';
+    input.dispatchEvent(new Event('input'));
+  });
+  input.addEventListener('input', sync);
+  sync();
+  return h('div', { class: 'form' }, h('label', {}, 'Ready-made patterns', picker), h('label', {}, 'Pattern', input),
+    h('label', {}, 'Add a tag', tagPicker), example);
+}
+
+/** Kept on the device with the column widths (and in the browser as a copy), so they survive a reboot. */
+let prefsTimer = null;
+function savePrefs() {
+  try { localStorage.setItem('mtm.tools', JSON.stringify({ patterns: state.patterns, toolsOpen: state.toolsOpen })); } catch (err) { /* private mode */ }
+  clearTimeout(prefsTimer);
+  prefsTimer = setTimeout(() => {
+    api('/api/prefs', { patterns: state.patterns, toolsOpen: state.toolsOpen }).catch(() => toast('Could not save your pattern', 'error'));
+  }, 400);
+}
+
+function rememberPattern(key, value) {
+  const text = String(value || '').trim();
+  if (text) state.patterns[key] = text;
+  else delete state.patterns[key];
+  savePrefs();
+}
+
+function rememberTool(key, open) {
+  const has = state.toolsOpen.includes(key);
+  if (open && !has) state.toolsOpen = state.toolsOpen.concat(key);
+  else if (!open && has) state.toolsOpen = state.toolsOpen.filter((k) => k !== key);
+  else return;
+  savePrefs();
+}
+
+/** A tool box (details) that stays open or closed the way you left it. */
+function toolBox(key, title, ...kids) {
+  const box = h('details', { open: state.toolsOpen.includes(key) }, h('summary', {}, title), ...kids);
+  box.addEventListener('toggle', () => rememberTool(key, box.open));
+  return box;
+}
+
 const SOURCE_HINTS = {
   musicbrainz: 'The open music database: best structured data; limits requests, so it can be busy.',
   deezer: 'Mainstream releases, no account needed, generous limits.',
@@ -321,11 +454,24 @@ async function loadSources() {
 
 async function loadColumns() {
   let stored = {};
-  try { stored = (await api('/api/prefs')).columns || {}; } catch (err) { /* use the browser copy */ }
+  let tools = null;
+  try {
+    const prefs = await api('/api/prefs');
+    stored = prefs.columns || {};
+    tools = { patterns: prefs.patterns || {}, toolsOpen: prefs.toolsOpen || [] };
+  } catch (err) { /* use the browser copy */ }
   if (!Object.keys(stored).length) {
     try { stored = JSON.parse(localStorage.getItem('mtm.columns') || '{}'); } catch (err) { stored = {}; }
   }
   state.colWidths = cleanWidths(stored);
+  if (!tools || (!Object.keys(tools.patterns).length && !tools.toolsOpen.length)) {
+    try { tools = JSON.parse(localStorage.getItem('mtm.tools') || 'null') || tools; } catch (err) { /* nothing saved */ }
+  }
+  if (tools) {
+    state.patterns = {};
+    ['rename', 'fromFilename'].forEach((key) => { if (tools.patterns && typeof tools.patterns[key] === 'string' && tools.patterns[key]) state.patterns[key] = tools.patterns[key]; });
+    state.toolsOpen = Array.isArray(tools.toolsOpen) ? tools.toolsOpen.filter((k) => typeof k === 'string') : [];
+  }
 }
 
 /** Drag, arrow keys or double-click (reset) on a header handle. */
@@ -906,13 +1052,13 @@ function renderPanel() {
   recordingButton.addEventListener('click', searchRecordings);
 
   panel.append(h('h3', {}, 'Online lookup'),
-    h('details', {}, h('summary', {}, 'Find the album and tag all selected tracks'),
+    toolBox('lookup', 'Find the album and tag all selected tracks',
       h('p', { class: 'hint' }, 'Tracks are matched by title, then by track number, then by order. You always see a preview first.'),
       h('div', { class: 'form' }, h('label', {}, 'Source', sourceSelect), sourceHint, h('label', {}, 'Artist', mbArtist), h('label', {}, 'Album', mbAlbum)),
       h('div', { class: 'checks' }, [gTitles, gArtists, gAlbum, gNumbers, gGenre, gCover].map((g) => g.el)),
       h('div', { class: 'btnrow' }, releaseButton),
       releaseResults),
-    h('details', {}, h('summary', {}, 'Look up a single track (MusicBrainz)'),
+    toolBox('track', 'Look up a single track (MusicBrainz)',
       selection.length > 1 ? h('p', { class: 'hint' }, 'Select one track to use this.') : null,
       h('div', { class: 'form' }, h('label', {}, 'Title', recTitle), h('label', {}, 'Artist', recArtist)),
       h('div', { class: 'btnrow' }, recordingButton),
@@ -932,13 +1078,13 @@ function renderPanel() {
 
   const tools = h('div', {}, h('h3', {}, 'Tools for the selected tracks'));
 
-  tools.append(h('details', {}, h('summary', {}, 'Clean up whitespace'),
+  tools.append(toolBox('trim', 'Clean up whitespace',
     h('p', { class: 'hint' }, 'Trims leading/trailing spaces and collapses repeated spaces in every tag.'),
     h('div', { class: 'btnrow' }, h('button', { onclick: () => runBatch({ trim: true }) }, 'Preview'))));
 
   const startInput = h('input', { type: 'number', min: '0', value: '1' });
   const totalBox = h('input', { type: 'checkbox' });
-  tools.append(h('details', {}, h('summary', {}, 'Number tracks in list order'),
+  tools.append(toolBox('number', 'Number tracks in list order',
     h('div', { class: 'form' }, h('label', {}, 'First track number', startInput),
       h('label', {}, h('span', {}, totalBox, ' Write as n/total'))),
     h('div', { class: 'btnrow' }, h('button', { onclick: () => runBatch({ autoNumber: { start: startInput.value, total: totalBox.checked } }) }, 'Preview'))));
@@ -947,23 +1093,23 @@ function renderPanel() {
   const findInput = h('input', { type: 'text' });
   const withInput = h('input', { type: 'text' });
   const regexBox = h('input', { type: 'checkbox' });
-  tools.append(h('details', {}, h('summary', {}, 'Find and replace'),
+  tools.append(toolBox('replace', 'Find and replace',
     h('div', { class: 'form' }, h('label', {}, 'In tag', replaceField), h('label', {}, 'Find', findInput),
       h('label', {}, 'Replace with', withInput), h('label', {}, h('span', {}, regexBox, ' Regular expression'))),
     h('div', { class: 'btnrow' }, h('button', {
       onclick: () => runBatch({ replace: { field: replaceField.value, find: findInput.value, with: withInput.value, regex: regexBox.checked } })
     }, 'Preview'))));
 
-  const fromName = h('input', { type: 'text', value: '%tracknumber - %title' });
-  tools.append(h('details', {}, h('summary', {}, 'File name → tags'),
+  const fromName = h('input', { type: 'text', value: state.patterns.fromFilename || DEFAULT_PATTERN, onchange: () => rememberPattern('fromFilename', fromName.value), oninput: () => rememberPattern('fromFilename', fromName.value) });
+  tools.append(toolBox('fromName', 'File name → tags',
     h('p', { class: 'hint' }, 'Placeholders: %title %artist %album %albumartist %tracknumber %discnumber %date %genre %composer %comment, and %ignore to skip a part.'),
-    h('div', { class: 'form' }, h('label', {}, 'Pattern', fromName)),
+    patternForm(fromName, FROM_NAME_PRESETS, null, false, true),
     h('div', { class: 'btnrow' }, h('button', { onclick: () => runBatch({ fromFilename: fromName.value }) }, 'Preview'))));
 
-  const renamePattern = h('input', { type: 'text', value: '%tracknumber - %title' });
-  tools.append(h('details', {}, h('summary', {}, 'Tags → file name'),
+  const renamePattern = h('input', { type: 'text', value: state.patterns.rename || DEFAULT_PATTERN, onchange: () => rememberPattern('rename', renamePattern.value), oninput: () => rememberPattern('rename', renamePattern.value) });
+  tools.append(toolBox('rename', 'Tags → file name',
     h('p', { class: 'hint' }, 'Renames the files in place (extension is kept). Track and disc numbers are zero-padded.'),
-    h('div', { class: 'form' }, h('label', {}, 'Pattern', renamePattern)),
+    patternForm(renamePattern, RENAME_PRESETS, selection[0], true, false),
     h('div', { class: 'btnrow' }, h('button', {
       onclick: guard(async () => {
         const paths = selection.map((t) => t.path);

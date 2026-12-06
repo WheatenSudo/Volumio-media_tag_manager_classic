@@ -101,6 +101,12 @@ To add or correct a language: copy `i18n/strings_en.json` to `i18n/strings_<code
 
 The tag manager page itself (the web page on port 3456) is in English.
 
+## File name patterns: Tags → file name and File name → tags
+
+Both tools have a **Ready-made patterns** dropdown. For *Tags → file name* every entry shows what it would give for the first selected track (for example `03 - Hells Bells   (%tracknumber - %title)`), and a line under the field shows the full example, with the extension, for that track as you type. **Add a tag** puts a placeholder (`%title`, `%artist`, `%album`, `%albumartist`, `%tracknumber`, `%discnumber`, `%date`, `%genre`, `%composer`, `%comment`; for *File name → tags* also `%ignore`) where the cursor is.
+
+What you choose is kept: the two patterns and the tool boxes you left open are stored on the device with the column widths (`prefs.json` next to the plugin's settings, with a copy in the browser), so they survive a reboot and are the same in every browser. An empty pattern goes back to the default, `%tracknumber - %title`.
+
 ## Library check (the SQLite index)
 
 The **Library check** button in the page opens a database of all music files below your music folders and a set of checks on it. The database is one file, `library.db`, next to the plugin's settings (`/data/configuration/user_interface/media_tag_manager/`). It is made with Python's own `sqlite3` module, so nothing extra is installed. It is only a copy of what is in the files: you can delete it and scan again at any time.
