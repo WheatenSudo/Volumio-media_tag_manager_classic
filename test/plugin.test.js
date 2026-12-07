@@ -180,3 +180,156 @@ test('the log says where the library index is and what it holds, also after a re
   await waitLog(/Library index: .*library\.db holds 3 tracks in 2 folders; last scan: finished/);
   await plugin.onStop().promise;
 });
+
+// ------------------------------------------------------------------ after a save: only the changed folders
+
+test('after a save the changed folders are updated in Volumio once the changes have stopped, and never a forced rescan', async (t) => {
+  const { plugin, sent } = makePlugin();
+  const volumio = [];
+  plugin.commandRouter.executeOnPlugin = (...args) => { volumio.push(args); };
+  const updates = [];
+  plugin.mpdUpdater = { update: async (paths) => { updates.push(paths.slice().sort()); return { mode: 'folders', uris: ['NAS/A', 'NAS/B'] }; } };
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  plugin._scheduleRescan(['/mnt/NAS/A/1.flac']);
+  t.mock.timers.tick(5000);
+  plugin._scheduleRescan(['/mnt/NAS/A/2.flac', '/mnt/NAS/B/1.flac', '/mnt/NAS/A/1.flac']);   // more changes: the wait starts again
+  t.mock.timers.tick(7999);
+  assert.deepStrictEqual(updates, []);
+  t.mock.timers.tick(1);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepStrictEqual(updates, [['/mnt/NAS/A/1.flac', '/mnt/NAS/A/2.flac', '/mnt/NAS/B/1.flac']]);
+  assert.deepStrictEqual(volumio, [], 'Volumio was not asked to rescan');
+  assert.ok(sent.toasts.some((a) => /Updating the music library for 2 folders/.test(a[2])));
+  // the next change starts from nothing
+  plugin._scheduleRescan(['/mnt/NAS/C/1.flac']);
+  t.mock.timers.tick(8000);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepStrictEqual(updates[1], ['/mnt/NAS/C/1.flac']);
+  // switched off in the settings: nothing is scheduled
+  plugin.config.set('autoRescan', false);
+  plugin._scheduleRescan(['/mnt/NAS/D/1.flac']);
+  t.mock.timers.tick(20000);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.strictEqual(updates.length, 2);
+});
+
+test('the fallback asks Volumio for an update of what changed; the button still rescans', () => {
+  const { plugin } = makePlugin();
+  const volumio = [];
+  plugin.commandRouter.executeOnPlugin = (...args) => { volumio.push(args); };
+  plugin._volumioUpdateAll();
+  assert.deepStrictEqual(volumio, [['music_service', 'mpd', 'updateDb', '']]);
+  plugin.rescanLibrary();                       // the explicit button: the forced rescan the user asked for
+  assert.deepStrictEqual(volumio[1], ['music_service', 'mpd', 'rescanDb']);
+});
+
+test('a failing update is only logged', async () => {
+  const { plugin } = makePlugin();
+  const logs = [];
+  plugin._log = (level, message) => logs.push([level, message]);
+  plugin.mpdUpdater = { update: async () => { throw new Error('socket exploded'); } };
+  await plugin._updateLibrary(['/mnt/NAS/A/1.flac']);
+  assert.ok(logs.some(([level, m]) => level === 'warn' && /Library update failed: socket exploded/.test(m)));
+});
+
+// ------------------------------------------------------------------ after a save: only the changed folders
+
+test('after a save the changed folders are updated in Volumio once the changes have stopped, and never a forced rescan', async (t) => {
+  const { plugin, sent } = makePlugin();
+  const volumio = [];
+  plugin.commandRouter.executeOnPlugin = (...args) => { volumio.push(args); };
+  const updates = [];
+  plugin.mpdUpdater = { update: async (paths) => { updates.push(paths.slice().sort()); return { mode: 'folders', uris: ['NAS/A', 'NAS/B'] }; } };
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  plugin._scheduleRescan(['/mnt/NAS/A/1.flac']);
+  t.mock.timers.tick(5000);
+  plugin._scheduleRescan(['/mnt/NAS/A/2.flac', '/mnt/NAS/B/1.flac', '/mnt/NAS/A/1.flac']);   // more changes: the wait starts again
+  t.mock.timers.tick(7999);
+  assert.deepStrictEqual(updates, []);
+  t.mock.timers.tick(1);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepStrictEqual(updates, [['/mnt/NAS/A/1.flac', '/mnt/NAS/A/2.flac', '/mnt/NAS/B/1.flac']]);
+  assert.deepStrictEqual(volumio, [], 'Volumio was not asked to rescan');
+  assert.ok(sent.toasts.some((a) => /Updating the music library for 2 folders/.test(a[2])));
+  // the next change starts from nothing
+  plugin._scheduleRescan(['/mnt/NAS/C/1.flac']);
+  t.mock.timers.tick(8000);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepStrictEqual(updates[1], ['/mnt/NAS/C/1.flac']);
+  // switched off in the settings: nothing is scheduled
+  plugin.config.set('autoRescan', false);
+  plugin._scheduleRescan(['/mnt/NAS/D/1.flac']);
+  t.mock.timers.tick(20000);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.strictEqual(updates.length, 2);
+});
+
+test('the fallback asks Volumio for an update of what changed; the button still rescans', () => {
+  const { plugin } = makePlugin();
+  const volumio = [];
+  plugin.commandRouter.executeOnPlugin = (...args) => { volumio.push(args); };
+  plugin._volumioUpdateAll();
+  assert.deepStrictEqual(volumio, [['music_service', 'mpd', 'updateDb', '']]);
+  plugin.rescanLibrary();                       // the explicit button: the forced rescan the user asked for
+  assert.deepStrictEqual(volumio[1], ['music_service', 'mpd', 'rescanDb']);
+});
+
+test('a failing update is only logged', async () => {
+  const { plugin } = makePlugin();
+  const logs = [];
+  plugin._log = (level, message) => logs.push([level, message]);
+  plugin.mpdUpdater = { update: async () => { throw new Error('socket exploded'); } };
+  await plugin._updateLibrary(['/mnt/NAS/A/1.flac']);
+  assert.ok(logs.some(([level, m]) => level === 'warn' && /Library update failed: socket exploded/.test(m)));
+});
+
+// ------------------------------------------------------------------ after a save: only the changed folders
+
+test('after a save the changed folders are updated in Volumio once the changes have stopped, and never a forced rescan', async (t) => {
+  const { plugin, sent } = makePlugin();
+  const volumio = [];
+  plugin.commandRouter.executeOnPlugin = (...args) => { volumio.push(args); };
+  const updates = [];
+  plugin.mpdUpdater = { update: async (paths) => { updates.push(paths.slice().sort()); return { mode: 'folders', uris: ['NAS/A', 'NAS/B'] }; } };
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  plugin._scheduleRescan(['/mnt/NAS/A/1.flac']);
+  t.mock.timers.tick(5000);
+  plugin._scheduleRescan(['/mnt/NAS/A/2.flac', '/mnt/NAS/B/1.flac', '/mnt/NAS/A/1.flac']);   // more changes: the wait starts again
+  t.mock.timers.tick(7999);
+  assert.deepStrictEqual(updates, []);
+  t.mock.timers.tick(1);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepStrictEqual(updates, [['/mnt/NAS/A/1.flac', '/mnt/NAS/A/2.flac', '/mnt/NAS/B/1.flac']]);
+  assert.deepStrictEqual(volumio, [], 'Volumio was not asked to rescan');
+  assert.ok(sent.toasts.some((a) => /Updating the music library for 2 folders/.test(a[2])));
+  // the next change starts from nothing
+  plugin._scheduleRescan(['/mnt/NAS/C/1.flac']);
+  t.mock.timers.tick(8000);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepStrictEqual(updates[1], ['/mnt/NAS/C/1.flac']);
+  // switched off in the settings: nothing is scheduled
+  plugin.config.set('autoRescan', false);
+  plugin._scheduleRescan(['/mnt/NAS/D/1.flac']);
+  t.mock.timers.tick(20000);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.strictEqual(updates.length, 2);
+});
+
+test('the fallback asks Volumio for an update of what changed; the button still rescans', () => {
+  const { plugin } = makePlugin();
+  const volumio = [];
+  plugin.commandRouter.executeOnPlugin = (...args) => { volumio.push(args); };
+  plugin._volumioUpdateAll();
+  assert.deepStrictEqual(volumio, [['music_service', 'mpd', 'updateDb', '']]);
+  plugin.rescanLibrary();                       // the explicit button: the forced rescan the user asked for
+  assert.deepStrictEqual(volumio[1], ['music_service', 'mpd', 'rescanDb']);
+});
+
+test('a failing update is only logged', async () => {
+  const { plugin } = makePlugin();
+  const logs = [];
+  plugin._log = (level, message) => logs.push([level, message]);
+  plugin.mpdUpdater = { update: async () => { throw new Error('socket exploded'); } };
+  await plugin._updateLibrary(['/mnt/NAS/A/1.flac']);
+  assert.ok(logs.some(([level, m]) => level === 'warn' && /Library update failed: socket exploded/.test(m)));
+});

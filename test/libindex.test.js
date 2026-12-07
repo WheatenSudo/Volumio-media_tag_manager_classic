@@ -757,3 +757,54 @@ test('an index from before the exclusions existed gets the table and keeps its t
   assert.deepStrictEqual([answer.ok, answer.added, status(lib).tracks], [true, 1, 8]);
   assert.strictEqual(scan(lib).changed, 0, 'no rebuild');
 });
+
+test('recycle bins, snapshots and transcodes of QNAP, Synology and Windows are not music', () => {
+  const lib = makeLibrary('libidx-nas-');
+  lib.track('Band/01.flac', { title: 'Real', artist: 'a', album: 'b' });
+  ['@Recycle', '@Recently-Snapshot', '@Transcode', '@eaDir', '#recycle', '#snapshot', '$RECYCLE.BIN', '.@__thumb'].forEach((dir) => {
+    lib.track(`${dir}/Band/01.flac`, { title: 'Deleted copy', artist: 'a', album: 'b' });
+    lib.track(`Band/${dir}/02.flac`, { title: 'Hidden inside an album folder', artist: 'a', album: 'b' });
+  });
+  lib.track('Recycle/01.flac', { title: 'A folder that only has Recycle in its name', artist: 'a', album: 'b' });
+  const done = scan(lib);
+  assert.deepStrictEqual([done.status, done.scanned], ['finished', 2]);
+  assert.deepStrictEqual(names(query(lib, 'missing_genre', {}, 100)).sort(), ['01.flac', '01.flac']);
+  // files of such a folder that were indexed before are dropped by the next scan
+  lib.track('@Recycle/Old/09.flac', { title: 'x', artist: 'a', album: 'b' });
+  fs.rmSync(lib.abs('Band/01.flac'));
+  assert.strictEqual(scan(lib).removed, 1);
+});
+
+test('recycle bins, snapshots and transcodes of QNAP, Synology and Windows are not music', () => {
+  const lib = makeLibrary('libidx-nas-');
+  lib.track('Band/01.flac', { title: 'Real', artist: 'a', album: 'b' });
+  ['@Recycle', '@Recently-Snapshot', '@Transcode', '@eaDir', '#recycle', '#snapshot', '$RECYCLE.BIN', '.@__thumb'].forEach((dir) => {
+    lib.track(`${dir}/Band/01.flac`, { title: 'Deleted copy', artist: 'a', album: 'b' });
+    lib.track(`Band/${dir}/02.flac`, { title: 'Hidden inside an album folder', artist: 'a', album: 'b' });
+  });
+  lib.track('Recycle/01.flac', { title: 'A folder that only has Recycle in its name', artist: 'a', album: 'b' });
+  const done = scan(lib);
+  assert.deepStrictEqual([done.status, done.scanned], ['finished', 2]);
+  assert.deepStrictEqual(names(query(lib, 'missing_genre', {}, 100)).sort(), ['01.flac', '01.flac']);
+  // files of such a folder that were indexed before are dropped by the next scan
+  lib.track('@Recycle/Old/09.flac', { title: 'x', artist: 'a', album: 'b' });
+  fs.rmSync(lib.abs('Band/01.flac'));
+  assert.strictEqual(scan(lib).removed, 1);
+});
+
+test('recycle bins, snapshots and transcodes of QNAP, Synology and Windows are not music', () => {
+  const lib = makeLibrary('libidx-nas-');
+  lib.track('Band/01.flac', { title: 'Real', artist: 'a', album: 'b' });
+  ['@Recycle', '@Recently-Snapshot', '@Transcode', '@eaDir', '#recycle', '#snapshot', '$RECYCLE.BIN', '.@__thumb'].forEach((dir) => {
+    lib.track(`${dir}/Band/01.flac`, { title: 'Deleted copy', artist: 'a', album: 'b' });
+    lib.track(`Band/${dir}/02.flac`, { title: 'Hidden inside an album folder', artist: 'a', album: 'b' });
+  });
+  lib.track('Recycle/01.flac', { title: 'A folder that only has Recycle in its name', artist: 'a', album: 'b' });
+  const done = scan(lib);
+  assert.deepStrictEqual([done.status, done.scanned], ['finished', 2]);
+  assert.deepStrictEqual(names(query(lib, 'missing_genre', {}, 100)).sort(), ['01.flac', '01.flac']);
+  // files of such a folder that were indexed before are dropped by the next scan
+  lib.track('@Recycle/Old/09.flac', { title: 'x', artist: 'a', album: 'b' });
+  fs.rmSync(lib.abs('Band/01.flac'));
+  assert.strictEqual(scan(lib).removed, 1);
+});

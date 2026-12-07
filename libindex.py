@@ -38,7 +38,11 @@ AUDIO_EXT = {
 }
 EDITABLE_EXT = {'.mp3', '.flac', '.ogg', '.oga', '.opus', '.m4a', '.mp4', '.m4b'}
 IMAGE_EXT = {'.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp', '.tif', '.tiff'}
-SKIP_DIRS = {'@eaDir', '#recycle', '$RECYCLE.BIN', 'System Volume Information', 'lost+found', '.Trash-1000'}
+# folders that NAS systems keep next to the music: recycle bins, snapshots, thumbnails and transcodes (QNAP, Synology, Windows)
+SKIP_DIRS = {
+    '@eaDir', '#recycle', '#snapshot', '@Recycle', '@Recently-Snapshot', '@Transcode', '@Logfiles', '$RECYCLE.BIN',
+    'System Volume Information', 'lost+found', '.Trash-1000'
+}
 TEXT_FIELDS = ['title', 'artist', 'album', 'albumartist', 'composer', 'genre', 'date', 'tracknumber', 'discnumber', 'comment']
 
 # The file names Volumio looks for in an album folder (from Volumio's own album art code). The names are case

@@ -89,7 +89,7 @@ async function setup(t, options) {
   const library = options && 'library' in options ? options.library : new SpyLibrary();
   const server = new TagServer({
     getConfig: () => ({ roots: options && options.roots ? options.roots : [root], readOnly: false, autoRescan: true }),
-    tags, library, journal: new Journal(path.join(base, 'journal.json')),
+    tags, library, onChanged: options && options.onChanged, journal: new Journal(path.join(base, 'journal.json')),
     logger: { info() {}, warn() {}, error() {} }, webDir: path.join(__dirname, '..', 'web')
   });
   await server.start(0);
@@ -292,4 +292,16 @@ test('the list of exclusions, including again and the reset', async (t) => {
     req.end('{}');
   });
   assert.strictEqual(noHeader, 403);
+});
+
+test('Volumio is told about every kind of change: saved tags, renamed files and an undone rename', async (t) => {
+  const changed = [];
+  const { port, files, root } = await setup(t, { onChanged: (paths) => changed.push(paths.slice()) });
+  const target = (n) => path.join(root, 'Album', n);
+  await request(port, 'POST', '/api/write', { items: [{ path: files[0], tags: { title: 'New' } }] });
+  assert.deepStrictEqual(changed.pop(), [files[0]]);
+  await request(port, 'POST', '/api/rename', { paths: files, pattern: 'Track %tracknumber' });
+  assert.deepStrictEqual(changed.pop(), [target('Track 01.mp3'), target('Track 02.mp3')]);
+  await request(port, 'POST', '/api/undo', {});
+  assert.deepStrictEqual(changed.pop().sort(), files.slice().sort(), 'the old names are put back in Volumio\'s library too');
 });

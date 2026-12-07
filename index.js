@@ -15,6 +15,7 @@ const Config = loadConfigClass();
 
 const { TagTool } = require('./lib/tags');
 const { LibraryIndex } = require('./lib/library');
+const { MpdUpdater } = require('./lib/mpdupdate');
 const { TagServer } = require('./lib/server');
 const { Journal } = require('./lib/journal');
 const { Prefs } = require('./lib/prefs');
@@ -241,13 +242,47 @@ class ControllerMediaTagManager {
     return 'volumio.local';
   }
 
-  _scheduleRescan() {
+  /**
+   * After changes: wait a few seconds for more changes, then tell Volumio's music database about the folders that
+   * changed (not the whole library). paths: the files that were changed.
+   */
+  _scheduleRescan(paths) {
     if (!this._runtimeConfig().autoRescan) return;
+    if (!this.changedPaths) this.changedPaths = new Set();
+    (paths || []).forEach((p) => this.changedPaths.add(p));
     if (this.rescanTimer) clearTimeout(this.rescanTimer);
     this.rescanTimer = setTimeout(() => {
       this.rescanTimer = null;
-      this.rescanLibrary();
+      const changed = Array.from(this.changedPaths);
+      this.changedPaths.clear();
+      this._updateLibrary(changed);
     }, RESCAN_DELAY_MS);
+  }
+
+  _updater() {
+    if (!this.mpdUpdater) {
+      this.mpdUpdater = new MpdUpdater({
+        logger: { info: (m) => this._log('info', m), warn: (m) => this._log('warn', m), error: (m) => this._log('error', m) },
+        fallback: () => this._volumioUpdateAll()
+      });
+    }
+    return this.mpdUpdater;
+  }
+
+  /** Updates Volumio's library for these changed files: only their folders, and only what changed in them. */
+  _updateLibrary(paths) {
+    return this._updater().update(paths).then((result) => {
+      if (result.mode === 'folders') {
+        const folders = result.uris[0] === '' ? 'the changed files' : result.uris.length + (result.uris.length === 1 ? ' folder' : ' folders');
+        this.commandRouter.pushToastMessage('info', 'Media Tag Manager', 'Updating the music library for ' + folders + '.');
+      }
+    }).catch((err) => this._log('warn', 'Library update failed: ' + err.message));
+  }
+
+  /** Volumio's own "update": looks at everything, but only reads what changed (unlike "rescan", which reads everything). */
+  _volumioUpdateAll() {
+    const result = this.commandRouter.executeOnPlugin('music_service', 'mpd', 'updateDb', '');
+    return result && typeof result.then === 'function' ? result : Promise.resolve();
   }
 
   _releaseDrives() {
@@ -289,7 +324,7 @@ class ControllerMediaTagManager {
       rw: this.rw,
       library: this.library,
       logger,
-      onChanged: () => this._scheduleRescan(),
+      onChanged: (paths) => this._scheduleRescan(paths),
       rescan: () => this.rescanLibrary(),
       webDir: path.join(__dirname, 'web')
     });
@@ -334,6 +369,7 @@ class ControllerMediaTagManager {
       clearTimeout(this.rescanTimer);
       this.rescanTimer = null;
     }
+    if (this.changedPaths) this.changedPaths.clear();
     if (this.libraryTimer) {
       clearTimeout(this.libraryTimer);
       this.libraryTimer = null;
