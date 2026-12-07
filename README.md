@@ -62,7 +62,7 @@ Volumio mounts network drives read-only by default, so writing tags would fail (
 
 ## Known points to verify on a device
 
-- Library refresh calls `commandRouter.executeOnPlugin('music_service', 'mpd', 'rescanDb')`. If your Volumio version names that method differently, use the "Rescan library" button in Volumio itself.
+- **Volumio's own library after a change.** When you save tags, rename files or undo a rename, the plugin waits 8 seconds for more changes and then tells MPD (Volumio's music database) to update only the folders that changed: `update "NAS/QNAP/D/Depeche Mode"`. MPD notices changed files by their modified time, so it reads only those, and Volumio's library refreshes by itself. The folder names MPD uses (`NAS`, `USB`, `INTERNAL`) are taken from the links in MPD's music folder (read from `/etc/mpd.conf`), so they follow your setup. Changes in more than 8 folders become one update of their common parent folder (MPD only queues 16 updates), and a file that MPD does not know about becomes a plain `update`, which still only reads what changed. If MPD cannot be reached, Volumio is asked for the same incremental update. **The forced rescan** (`rescanDb`, which reads every file of the library again) is only used by the "Rescan library" buttons. Switch the whole thing off with *Update the Volumio music library after changes* in the settings.
 - Volumio normally mounts USB drives under `/mnt/USB`. If your drives only appear under `/media`, the default folders work; otherwise add the real path in the plugin settings.
 
 ## Online lookup
@@ -128,9 +128,15 @@ The **Library check** button in the page opens a database of all music files bel
 
 **Folder images as Volumio looks for them.** Volumio looks in the album folder for these exact, case sensitive names: `coverart.jpg`, `albumart.jpg`, `coverart.png`, `albumart.png`, and `cover`, `Cover`, `folder`, `Folder` with `.jpg`, `.png`, `.JPG` or `.PNG`. So `front.jpg`, `album.jpg`, `COVER.jpg` and `cover.jpeg` are not found. On drives that ignore the case of names (USB sticks, many NAS shares) the check ignores it too. The list comes from Volumio's album art code as quoted on the Volumio community forum. Forum posts disagree on how big a folder image may be (about 1 MB on older versions, 5 MB on newer ones; the check lets you pick) and on whether Volumio reads covers embedded in the tags (its help says it does not, so a cover in the tags alone shows nothing there).
 
+**Kept after a restart.** The index is one file, `library.db`, in the plugin's data folder on the device (`/data/configuration/user_interface/media_tag_manager/`), next to the other saved settings. The Library check shows where it is and how big it is, the last five scans, and opens the check you used last. When the plugin starts, the log has one line with what the index holds: `journalctl -u volumio -n 200 --no-pager | grep "Library index"` (it says "no file yet" when the file is not there). If something goes wrong when the page loads the index, the page says what, instead of showing an empty index. After a scan or a stop, everything is written into that one file, and a scan that was cut off (a power failure, a restart) carries on where it was instead of starting over.
+
+**Folders that are not music.** The scan skips the recycle bins, snapshots and thumbnail or transcode folders that NAS systems keep next to your music (`@Recycle`, `@Recently-Snapshot`, `@Transcode` and `@eaDir`, `#recycle`, `#snapshot`, `$RECYCLE.BIN`, and folders that start with a dot). Files of such a folder that were indexed by an earlier version are removed from the index by the next scan.
+
 **Speed.** On a network share most of the time of a scan is spent waiting for the NAS, so the scan reads 6 files at the same time. After a scan the page shows where the time went ("finding the files 40 seconds, reading the tags 6 minutes, 6 at a time"). Later scans only read new and changed files, so they are much faster than the first one. The number of files read at once can be changed with the environment variable `MTM_SCAN_THREADS` (1 to 16) of the process that runs Volumio; there is no setting for it yet.
 
 **If a scan stops.** A scan never ends silently any more. Files or folders whose names are not valid UTF-8 (old NAS files) are skipped and counted in the "last scan" line. A file that takes longer than two minutes to read is skipped and marked unreadable. One file that cannot be read or stored does not end the scan. If something unexpected goes wrong, the page says *The last scan failed* with the reason, and the log has the details: `journalctl -u volumio -n 200 --no-pager | grep -i media_tag`. While a scan runs the page shows the file it is on, and warns when there has been no progress for a minute and a half.
+
+**Excluding results that are fine.** Every result has an **Exclude…** menu: *This track*, *This album (the folder)* or *This folder and everything below it* (for folder and album results: the folder, or the folder and everything below it). By default this only counts for the check you are looking at; tick *Exclude from all checks* first to leave it out of every check. Excluded results disappear from the list, the totals and the counts next to the checks, also in later runs, after a rescan (also *Read everything again*) and after a restart: they are stored in `library.db`. A track that you rename in this plugin keeps its exclusion. **Excluded items** (button at the top) lists everything that is excluded, with **Include again** for one item and **Reset all exclusions** to start over. An exclusion on a path that no longer exists simply matches nothing.
 
 **Working with the results.** Click a result to open its folder. For checks that list tracks, *Show these tracks in the list* puts them (from all folders, up to 5000) in the main list, where you select and edit them like any others; *Run the check again* drops the ones you fixed.
 
@@ -160,3 +166,7 @@ Troubleshooting: `cat /data/active_volumio_ui` and `curl -s http://localhost:654
 ## Opening the tag manager from Volumio
 
 The plugin settings page has an **Open the tag manager in a new tab** button.
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md) for what changed in every version.

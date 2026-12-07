@@ -1,8 +1,22 @@
 # Changelog
 
 All notable changes to **Media Tag Manager for Volumio** are listed here, newest first.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 Versions before 0.9.0 were development builds and are not listed (this includes an earlier variant built on the Volumio plugin SDK, which was dropped in favour of the classic plugin).
+
+## [0.12.0] - 2026-12-07
+
+### Changed
+- **After a save, Volumio's music library is no longer rescanned completely.** Saving tags, renaming files and undoing a rename now tell MPD to update only the folders that changed (`update "NAS/QNAP/D/Depeche Mode"`), so only the changed files are read. Before, the plugin asked Volumio for `rescanDb`, which reads every file of the library again: on a library of tens of thousands of tracks on a NAS that took very long and loaded the device after every batch of changes.
+  - The MPD folder names (`NAS`, `USB`, `INTERNAL`) are taken from MPD's own music folder, so they follow your setup.
+  - Changes in more than 8 folders are sent as one update of their common parent folder, because MPD only queues 16 updates.
+  - If MPD cannot be reached, Volumio is asked for an incremental update of everything that changed, never for the forced rescan.
+  - The "Rescan library" buttons still do the full rescan on request.
+- The scan skips the recycle bins, snapshot folders and transcode folders that QNAP (`@Recycle`, `@Recently-Snapshot`, `@Transcode`) and Synology (`#snapshot`) keep next to your music. Files from there that an earlier version indexed are removed by the next scan.
+
+### Fixed
+- Undoing a rename now also reaches Volumio's music library. Before, only an undone tag change did.
 
 ## [0.11.0] - 2026-12-06
 
@@ -128,3 +142,16 @@ First full release of the classic plugin (no plugin SDK).
 - Settings: web interface port, music folders, read-only mode, update of the Volumio music library after changes, switching of read-only drives, idle minutes, look, accent colour, MusicBrainz contact, Deezer on/off and Discogs token; buttons to open the tag manager in a new tab and to rescan the music library.
 - Safety: every path is checked to be inside the music folders, changes need a custom header and JSON (so another website cannot trigger them), the Host header is checked, a content security policy is set and request bodies are limited to 16 MB.
 
+[0.12.0]: https://github.com/OWNER/REPO/compare/v0.11.0...v0.12.0
+[0.11.0]: https://github.com/OWNER/REPO/compare/v0.10.7...v0.11.0
+[0.10.7]: https://github.com/OWNER/REPO/compare/v0.10.6...v0.10.7
+[0.10.6]: https://github.com/OWNER/REPO/compare/v0.10.5...v0.10.6
+[0.10.5]: https://github.com/OWNER/REPO/compare/v0.10.4...v0.10.5
+[0.10.4]: https://github.com/OWNER/REPO/compare/v0.10.3...v0.10.4
+[0.10.3]: https://github.com/OWNER/REPO/compare/v0.10.2...v0.10.3
+[0.10.2]: https://github.com/OWNER/REPO/compare/v0.10.1...v0.10.2
+[0.10.1]: https://github.com/OWNER/REPO/compare/v0.10.0...v0.10.1
+[0.10.0]: https://github.com/OWNER/REPO/compare/v0.9.2...v0.10.0
+[0.9.2]: https://github.com/OWNER/REPO/compare/v0.9.1...v0.9.2
+[0.9.1]: https://github.com/OWNER/REPO/compare/v0.9.0...v0.9.1
+[0.9.0]: https://github.com/OWNER/REPO/releases/tag/v0.9.0
