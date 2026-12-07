@@ -36,10 +36,11 @@ test('the example in the page is the same as the file name the server makes', ()
     { title: 'Hells Bells', artist: 'AC/DC', album: 'Back in Black', albumartist: 'AC/DC', tracknumber: '3/10', discnumber: '1', date: '1980' },
     { title: 'What is love?', artist: 'Haddaway', album: 'The Album: Part "1"', tracknumber: '12' },
     { title: 'No numbers', artist: 'A' },
+    { title: 'Long', artist: 'B', tracknumber: '123/150', discnumber: '12' },
     { title: '  spaced   out  ', artist: 'B', tracknumber: 'x', discnumber: '' },
     {}
   ];
-  const patterns = page.RENAME_PRESETS.concat(['%title', '%bogus - %title', '%title %title', '  ', '%artist/%title']);
+  const patterns = page.RENAME_PRESETS.concat(page.FROM_NAME_PRESETS, ['%title', '%bogus - %title', '%title %title', '  ', '%artist/%title', '%tracknumber:3 - %title', '%discnumber:1%tracknumber:3 %title', '%title:2', '%tracknumber:1']);
   tagSets.forEach((tags) => patterns.forEach((pattern) => {
     assert.strictEqual(page.exampleName(pattern, tags), fsu.formatPattern(pattern, tags), `${pattern} with ${JSON.stringify(tags)}`);
   }));

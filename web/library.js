@@ -330,6 +330,10 @@ function libRenderResults() {
       onclick: guard(libShowInList)
     }, 'Show these tracks in the list' + (cur.total > LIB_MAX_IN_LIST ? ' (first ' + libFmt(LIB_MAX_IN_LIST) + ')' : '')) : null,
     h('button', { onclick: guard(() => libRun(cur.id, 0)) }, 'Run again'),
+    cur.id === 'titles_suspect' ? h('button', {
+      title: 'Remove the extra spaces from the title tag of all tracks that have them. File names are not changed.',
+      onclick: guard(libFixTitleSpaces)
+    }, 'Fix extra spaces in titles…') : null,
     cur.total ? h('label', { class: 'libcheckbox', title: 'Normally an exclusion only counts for this check' },
       h('input', { type: 'checkbox', checked: lib.allChecks, onchange: (e) => { lib.allChecks = e.target.checked; } }),
       ' Exclude from all checks, not only this one') : null));
@@ -344,6 +348,30 @@ function libRenderResults() {
       onclick: guard(() => libRun(cur.id, shown))
     }, 'Show ' + libFmt(Math.min(LIB_PAGE, cur.total - shown)) + ' more (' + libFmt(shown) + ' of ' + libFmt(cur.total) + ' shown)')));
   }
+}
+
+// ------------------------------------------------------------------ fixing
+
+/** Extra spaces made visible: "·" for each space at the start, at the end or in a row. */
+const libVisible = (text) => String(text).replace(/^ +| +$| {2,}/g, (m) => '·'.repeat(m.length));
+
+/** Removes the extra spaces from the titles that the check lists: asks first, says what will change, one undo step. */
+async function libFixTitleSpaces() {
+  const preview = await api('/api/library/fix', { fix: 'title_spaces', apply: false });
+  if (!preview.count) {
+    toast('No title with extra spaces to fix. Titles that you excluded are left alone.');
+    return;
+  }
+  const examples = preview.examples.slice(0, 3).map((e) => '“' + libVisible(e.before) + '”  →  “' + e.after + '”').join('\n');
+  const rest = preview.total > preview.count ? '\n\nThis fixes the first ' + libFmt(preview.count) + ' of ' + libFmt(preview.total) + '. Run it again for the rest.' : '';
+  const text = 'Remove the extra spaces from ' + libFmt(preview.count) + (preview.count === 1 ? ' title?' : ' titles?') + '\n\n' + examples +
+    '\n\n(· marks an extra space.) Only the title tag changes: file names stay as they are. "Undo last change" brings the old titles back.' + rest;
+  if (!confirm(text)) return;
+  const done = await api('/api/library/fix', { fix: 'title_spaces', apply: true });
+  toast(libFmt(done.fixed) + (done.fixed === 1 ? ' title fixed.' : ' titles fixed.') + (done.failed.length ? ' ' + libFmt(done.failed.length) + ' could not be changed: ' + done.failed[0].error : ''),
+    done.failed.length ? 'error' : undefined);
+  await libRun(lib.current.id, 0);
+  libLoadCounts();
 }
 
 // ------------------------------------------------------------------ the result tables

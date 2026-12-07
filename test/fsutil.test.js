@@ -72,3 +72,64 @@ test('isAllowedHost rejects public names (DNS rebinding)', () => {
   assert.ok(!isAllowedHost('evil.example.com'));
   assert.ok(!isAllowedHost(undefined));
 });
+
+// ------------------------------------------------------------------ disc and track numbers in file names
+
+test('parsePattern: a disc and a track number written together are split sensibly', () => {
+  const p = (pattern, name) => fsu.parsePattern(pattern, name);
+  const both = '%discnumber%tracknumber - %artist - %title';
+  assert.deepStrictEqual(p(both, '0101 - The Cranberries - I Still Do.flac'), { discnumber: '01', tracknumber: '01', artist: 'The Cranberries', title: 'I Still Do' });
+  assert.deepStrictEqual(p(both, '0110 - The Cranberries - I Will Always.flac'), { discnumber: '01', tracknumber: '10', artist: 'The Cranberries', title: 'I Will Always' });
+  assert.deepStrictEqual(p(both, '0261 - The Cranberries - Last One.flac'), { discnumber: '02', tracknumber: '61', artist: 'The Cranberries', title: 'Last One' });
+  // without a width the track gets the last two digits and the disc the digits before them: 1 to 4 digits
+  const two = (name) => { const r = p('%discnumber%tracknumber - %title', name); return r && [r.discnumber, r.tracknumber]; };
+  assert.deepStrictEqual([two('12 - x.flac'), two('212 - x.flac'), two('1005 - x.flac'), two('12003 - x.flac'), two('100101 - x.flac')],
+    [['1', '2'], ['2', '12'], ['10', '05'], ['120', '03'], ['1001', '01']]);
+  assert.strictEqual(two('5 - x.flac'), null, 'one digit cannot be two numbers');
+  assert.strictEqual(two('AB - x.flac'), null, 'letters are not a number');
+  assert.strictEqual(two('01-07 - x.flac'), null, 'a dash is not part of the run');
+});
+
+test('parsePattern: the number of digits can be given', () => {
+  const p = (pattern, name) => fsu.parsePattern(pattern, name);
+  assert.deepStrictEqual(p('%discnumber:1%tracknumber:3 - %title', '1101 - Song.flac'), { discnumber: '1', tracknumber: '101', title: 'Song' });
+  assert.deepStrictEqual(p('%discnumber:2%tracknumber:2 - %title', '0101 - Song.flac'), { discnumber: '01', tracknumber: '01', title: 'Song' });
+  assert.deepStrictEqual(p('%discnumber:3%tracknumber:1 - %title', '0105 - Song.flac'), { discnumber: '010', tracknumber: '5', title: 'Song' });
+  assert.deepStrictEqual(p('%discnumber:2%tracknumber - %title', '0101 - Song.flac'), { discnumber: '01', tracknumber: '01', title: 'Song' }, 'the other number takes the rest');
+  assert.deepStrictEqual(p('%discnumber:2%tracknumber - %title', '01234 - Song.flac'), { discnumber: '01', tracknumber: '234', title: 'Song' });
+  assert.strictEqual(p('%discnumber:2%tracknumber:2 - %title', '012 - Song.flac'), null, 'too few digits');
+  assert.strictEqual(p('%discnumber:2%tracknumber:2 - %title', '01234 - Song.flac'), null, 'too many digits');
+  assert.deepStrictEqual(p('%tracknumber:3 - %title', '007 - Song.flac'), { tracknumber: '007', title: 'Song' }, 'a single number with a width');
+  assert.strictEqual(p('%tracknumber:3 - %title', '07 - Song.flac'), null);
+  assert.deepStrictEqual(p('%title:2', 'Song.flac'), null, 'a width means nothing for text: it stays part of the pattern');
+  assert.deepStrictEqual(p('%title:2', 'Song:2.flac'), { title: 'Song' });
+});
+
+test('parsePattern: everything that worked before still works', () => {
+  const p = (pattern, name) => fsu.parsePattern(pattern, name);
+  assert.deepStrictEqual(p('%tracknumber - %title', '07 - Song.flac'), { tracknumber: '07', title: 'Song' });
+  assert.deepStrictEqual(p('%tracknumber - %title', 'A1 - Song.flac'), { tracknumber: 'A1', title: 'Song' }, 'vinyl style numbers');
+  assert.deepStrictEqual(p('%discnumber-%tracknumber - %title', '01-07 - Song.flac'), { discnumber: '01', tracknumber: '07', title: 'Song' });
+  assert.deepStrictEqual(p('%tracknumber%title', '01Song.flac'), { tracknumber: '01', title: 'Song' }, 'digits, then the title');
+  assert.deepStrictEqual(p('%tracknumber. %ignore - %title', '3. Band - Song.flac'), { tracknumber: '3', title: 'Song' });
+  assert.deepStrictEqual(p('%artist - %title', 'Some - Band - Song.flac'), { artist: 'Some', title: 'Band - Song' });
+  assert.strictEqual(p('%tracknumber - %title', 'nothing.flac'), null);
+});
+
+test('formatPattern: numbers get two digits, or the width that is asked for', () => {
+  const tags = { discnumber: '1/2', tracknumber: '7', title: 'X' };
+  assert.strictEqual(fsu.formatPattern('%discnumber%tracknumber - %title', tags), '0107 - X');
+  assert.strictEqual(fsu.formatPattern('%tracknumber:3 - %title', tags), '007 - X');
+  assert.strictEqual(fsu.formatPattern('%discnumber:1%tracknumber:3 - %title', tags), '1007 - X');
+  assert.strictEqual(fsu.formatPattern('%tracknumber:1 - %title', { tracknumber: '12', title: 'X' }), '12 - X', 'a width never cuts digits off');
+  assert.strictEqual(fsu.formatPattern('%discnumber%tracknumber - %title', { tracknumber: '7', title: 'X' }), null, 'no disc number: skipped');
+  // and what is written can be read back
+  const name = fsu.formatPattern('%discnumber:2%tracknumber:3 - %title', tags);
+  assert.deepStrictEqual(fsu.parsePattern('%discnumber:2%tracknumber:3 - %title', name + '.flac'), { discnumber: '01', tracknumber: '007', title: 'X' });
+});
+
+test('sanitizeTags: new values are trimmed, values that undo puts back are kept exactly', () => {
+  assert.deepStrictEqual(fsu.sanitizeTags({ title: '  Dreams  (live) \u0001', artist: '   ' }), { title: 'Dreams  (live)', artist: null });
+  assert.deepStrictEqual(fsu.sanitizeTags({ title: '  Dreams  (live) \u0001', artist: '   ' }, { exact: true }), { title: '  Dreams  (live) ', artist: '   ' });
+  assert.deepStrictEqual(fsu.sanitizeTags({ title: '', album: null, genre: 5 }, { exact: true }), { title: null, album: null });
+});

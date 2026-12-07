@@ -5,6 +5,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 Versions before 0.9.0 were development builds and are not listed (this includes an earlier variant built on the Volumio plugin SDK, which was dropped in favour of the classic plugin).
 
+## [0.13.0] - 2026-12-07
+
+### Added
+- **Fix extra spaces in titles** in the Library check (check *Possible wrong track titles*): one button removes the extra spaces (at the start, at the end, or two in a row) from the title tag of all tracks that have them. It shows how many titles will change and some examples, asks for confirmation, and only changes the title tag: **file names are not touched**. Titles excluded from the check are left alone, at most 2,000 titles are fixed per click, and it is one step for **Undo last change**.
+
+### Fixed
+- **Undo** now puts back exactly what was there. It used to trim spaces at the start and the end of the values it restored, so an undone title could differ from the original.
+
+## [0.12.1] - 2026-12-07
+
+### Fixed
+- **File name → tags** split a disc and a track number that are written together wrongly: with `%discnumber%tracknumber` the name `0101 - Artist - Title` gave disc `0` and track `101`. Now the track number gets the last two digits and the disc number the digits before them, so `0101` is disc 01, track 01, `0201` is disc 02, track 01, and the disc number can have 1 to 4 digits.
+
+### Added
+- A number of digits can be given for disc and track numbers: `%discnumber:1%tracknumber:3` reads `1101` as disc 1, track 101. For *Tags → file name*, `%tracknumber:3` pads to three digits (`007`).
+- Ready-made patterns for names like `0101 - Title` in both file name tools.
+- A number that is directly followed by another tag (`%tracknumber%title`, for `01Song`) now takes the digits as the number.
+
 ## [0.12.0] - 2026-12-07
 
 ### Changed
@@ -142,6 +160,8 @@ First full release of the classic plugin (no plugin SDK).
 - Settings: web interface port, music folders, read-only mode, update of the Volumio music library after changes, switching of read-only drives, idle minutes, look, accent colour, MusicBrainz contact, Deezer on/off and Discogs token; buttons to open the tag manager in a new tab and to rescan the music library.
 - Safety: every path is checked to be inside the music folders, changes need a custom header and JSON (so another website cannot trigger them), the Host header is checked, a content security policy is set and request bodies are limited to 16 MB.
 
+[0.13.0]: https://github.com/OWNER/REPO/compare/v0.12.1...v0.13.0
+[0.12.1]: https://github.com/OWNER/REPO/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/OWNER/REPO/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/OWNER/REPO/compare/v0.10.7...v0.11.0
 [0.10.7]: https://github.com/OWNER/REPO/compare/v0.10.6...v0.10.7

@@ -307,11 +307,13 @@ const DEFAULT_PATTERN = '%tracknumber - %title';
 const RENAME_PRESETS = [
   '%tracknumber - %title', '%tracknumber %title', '%tracknumber. %title', '%title',
   '%artist - %title', '%tracknumber - %artist - %title', '%album - %tracknumber - %title',
-  '%artist - %album - %tracknumber - %title', '%albumartist - %album - %tracknumber - %title', '%discnumber-%tracknumber - %title'
+  '%artist - %album - %tracknumber - %title', '%albumartist - %album - %tracknumber - %title', '%discnumber-%tracknumber - %title',
+  '%discnumber%tracknumber - %title'
 ];
 const FROM_NAME_PRESETS = [
   '%tracknumber - %title', '%tracknumber %title', '%tracknumber. %title', '%title',
-  '%artist - %title', '%tracknumber - %artist - %title', '%artist - %album - %tracknumber - %title', '%discnumber-%tracknumber - %title'
+  '%artist - %title', '%tracknumber - %artist - %title', '%artist - %album - %tracknumber - %title', '%discnumber-%tracknumber - %title',
+  '%discnumber%tracknumber - %title', '%discnumber%tracknumber - %artist - %title'
 ];
 const PATTERN_TAGS = [
   ['title', 'Title'], ['artist', 'Artist'], ['album', 'Album'], ['albumartist', 'Album artist'], ['tracknumber', 'Track number'],
@@ -331,18 +333,19 @@ function cleanName(text) {
 /** What a pattern gives for these tags (as the plugin builds file names), or null when a tag is empty. */
 function exampleName(pattern, tags) {
   let missing = false;
-  const text = String(pattern).replace(/%([a-z]+)/g, (whole, name) => {
+  const text = String(pattern).replace(/%([a-z]+)(?::([1-9]))?/g, (whole, name, width) => {
     if (!PATTERN_TAGS.some(([key]) => key === name)) {
       missing = true;
       return whole;
     }
+    const numeric = name === 'tracknumber' || name === 'discnumber';
     let value = String((tags && tags[name]) || '');
-    if (name === 'tracknumber' || name === 'discnumber') {
+    if (numeric) {
       const n = parseInt(value.split('/')[0], 10);
-      value = Number.isFinite(n) ? String(n).padStart(2, '0') : '';
+      value = Number.isFinite(n) ? String(n).padStart(width ? Number(width) : 2, '0') : '';
     }
     if (!value) missing = true;
-    return cleanName(value);
+    return cleanName(value) + (width && !numeric ? ':' + width : '');
   });
   const result = cleanName(text);
   return missing || !result ? null : result;
@@ -1102,7 +1105,7 @@ function renderPanel() {
 
   const fromName = h('input', { type: 'text', value: state.patterns.fromFilename || DEFAULT_PATTERN, onchange: () => rememberPattern('fromFilename', fromName.value), oninput: () => rememberPattern('fromFilename', fromName.value) });
   tools.append(toolBox('fromName', 'File name → tags',
-    h('p', { class: 'hint' }, 'Placeholders: %title %artist %album %albumartist %tracknumber %discnumber %date %genre %composer %comment, and %ignore to skip a part.'),
+    h('p', { class: 'hint' }, 'Placeholders: %title %artist %album %albumartist %tracknumber %discnumber %date %genre %composer %comment, and %ignore to skip a part. Disc and track number can follow each other: with %discnumber%tracknumber the name 0101 gives disc 01 and track 01 (the track gets the last two digits). To choose the number of digits add :N, for example %discnumber:1%tracknumber:3.'),
     patternForm(fromName, FROM_NAME_PRESETS, null, false, true),
     h('div', { class: 'btnrow' }, h('button', { onclick: () => runBatch({ fromFilename: fromName.value }) }, 'Preview'))));
 

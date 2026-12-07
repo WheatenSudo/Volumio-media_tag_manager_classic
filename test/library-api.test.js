@@ -38,8 +38,13 @@ class SpyLibrary {
   async query(args) {
     this.calls.push(['query', args]);
     if (this.error) throw new Error(this.error);
+    if (this.rows) {   // a check with results, paged like the real one
+      const offset = args.offset || 0;
+      return { id: args.id, kind: 'tracks', total: this.rows.length, rows: this.rows.slice(offset, offset + args.limit) };
+    }
     return { id: args.id, kind: 'tracks', total: 0, rows: [] };
   }
+  settled() { this.settledCalls = (this.settledCalls || 0) + 1; return Promise.resolve(); }
   startScan(options) {
     this.calls.push(['startScan', options]);
     if (this.error) throw new Error(this.error);
@@ -88,7 +93,7 @@ async function setup(t, options) {
   tags.db.set(files[1], { title: 'B', tracknumber: '2' });
   const library = options && 'library' in options ? options.library : new SpyLibrary();
   const server = new TagServer({
-    getConfig: () => ({ roots: options && options.roots ? options.roots : [root], readOnly: false, autoRescan: true }),
+    getConfig: () => ({ roots: options && options.roots ? options.roots : [root], readOnly: !!(options && options.readOnly), autoRescan: true }),
     tags, library, onChanged: options && options.onChanged, journal: new Journal(path.join(base, 'journal.json')),
     logger: { info() {}, warn() {}, error() {} }, webDir: path.join(__dirname, '..', 'web')
   });
@@ -304,4 +309,85 @@ test('Volumio is told about every kind of change: saved tags, renamed files and 
   assert.deepStrictEqual(changed.pop(), [target('Track 01.mp3'), target('Track 02.mp3')]);
   await request(port, 'POST', '/api/undo', {});
   assert.deepStrictEqual(changed.pop().sort(), files.slice().sort(), 'the old names are put back in Volumio\'s library too');
+});
+
+// ------------------------------------------------------------------ fixing the extra spaces in titles
+
+const fixRequest = (port, body) => request(port, 'POST', '/api/library/fix', body);
+
+test('fixing extra spaces in titles: the preview writes nothing and says what would change', async (t) => {
+  const { port, library, files, tags } = await setup(t);
+  tags.db.set(files[0], { title: '  Dreams  (live) ', artist: 'Band' });
+  tags.db.set(files[1], { title: 'Already clean', artist: 'Band' });          // the index is a little behind: this one is fine now
+  library.rows = files.map((f) => ({ path: f, name: path.basename(f) }));
+  const preview = await fixRequest(port, { fix: 'title_spaces', apply: false });
+  assert.strictEqual(preview.status, 200);
+  assert.deepStrictEqual([preview.json.count, preview.json.total, preview.json.skipped, preview.json.limit], [1, 2, 0, 2000]);
+  assert.deepStrictEqual(preview.json.examples, [{ path: files[0], before: '  Dreams  (live) ', after: 'Dreams (live)' }]);
+  assert.deepStrictEqual(library.last('query')[1].params, { reason: 'spaces' }, 'it asks for the check "extra spaces in the title"');
+  assert.strictEqual(tags.db.get(files[0]).title, '  Dreams  (live) ', 'nothing was written');
+  const same = await fixRequest(port, { fix: 'title_spaces' });                  // no apply: still only a preview
+  assert.strictEqual(same.json.count, 1);
+  assert.strictEqual(tags.db.get(files[0]).title, '  Dreams  (live) ');
+});
+
+test('fixing extra spaces in titles: only the title tag changes, the file names stay, one undo brings it back', async (t) => {
+  const { port, library, files, tags } = await setup(t);
+  tags.db.set(files[0], { title: '  Dreams  (live) ', artist: 'Band', album: 'A' });
+  tags.db.set(files[1], { title: 'Two\u00a0\u00a0Spaces', artist: 'Band' });
+  library.rows = files.map((f) => ({ path: f, name: path.basename(f) }));
+  const done = await fixRequest(port, { fix: 'title_spaces', apply: true });
+  assert.strictEqual(done.status, 200);
+  assert.deepStrictEqual([done.json.fixed, done.json.failed, done.json.left], [2, [], 0]);
+  assert.deepStrictEqual(tags.db.get(files[0]), { title: 'Dreams (live)', artist: 'Band', album: 'A' }, 'other tags are untouched');
+  assert.strictEqual(tags.db.get(files[1]).title, 'Two Spaces');
+  assert.ok(files.every((f) => fs.existsSync(f)), 'the file names are as they were');
+  assert.deepStrictEqual(fs.readdirSync(path.dirname(files[0])).sort(), files.map((f) => path.basename(f)).sort(), 'and nothing else was added or renamed');
+  assert.strictEqual(library.settledCalls, 1, 'the page gets an up to date check');
+  const undo = await request(port, 'POST', '/api/undo', {});
+  assert.strictEqual(undo.json.restored, 2, 'both titles come back in one undo');
+  assert.strictEqual(tags.db.get(files[0]).title, '  Dreams  (live) ');
+  assert.strictEqual(tags.db.get(files[1]).title, 'Two\u00a0\u00a0Spaces');
+});
+
+test('fixing extra spaces in titles: read-only mode, unknown fixes, and files that must not be touched', async (t) => {
+  const readOnly = await setup(t, { readOnly: true });
+  readOnly.tags.db.set(readOnly.files[0], { title: ' x ' });
+  readOnly.library.rows = [{ path: readOnly.files[0], name: 'a' }];
+  assert.strictEqual((await fixRequest(readOnly.port, { fix: 'title_spaces', apply: false })).json.count, 1, 'looking is allowed');
+  assert.strictEqual((await fixRequest(readOnly.port, { fix: 'title_spaces', apply: true })).status, 403, 'writing is not');
+  assert.strictEqual(readOnly.tags.db.get(readOnly.files[0]).title, ' x ');
+
+  const { port, library, files, tags, root } = await setup(t);
+  assert.strictEqual((await fixRequest(port, { fix: 'everything', apply: true })).status, 400);
+  assert.strictEqual((await fixRequest(port, {})).status, 400);
+  const wav = path.join(root, 'Album', 'x.wav');
+  fs.writeFileSync(wav, 'x');
+  tags.db.set(files[0], { title: ' a ' });
+  tags.db.set(wav, { title: ' b ' });
+  library.rows = [files[0], wav, '/etc/passwd', path.join(root, 'Album', 'gone.mp3'), root + '-other/x.mp3'].map((p) => ({ path: p, name: path.basename(p) }));
+  const preview = await fixRequest(port, { fix: 'title_spaces' });
+  assert.deepStrictEqual([preview.json.count, preview.json.skipped], [1, 4], 'a format that cannot be edited, a path outside the music folders, a file that is gone');
+  const done = await fixRequest(port, { fix: 'title_spaces', apply: true });
+  assert.strictEqual(done.json.fixed, 1);
+  assert.strictEqual(tags.db.get(wav).title, ' b ');
+  const library2 = (await setup(t, { library: null })).port;
+  assert.strictEqual((await fixRequest(library2, { fix: 'title_spaces' })).status, 404);
+});
+
+test('fixing extra spaces in titles: a big library is fixed in steps of 2000, in one undo step each', async (t) => {
+  const { port, library, tags, root } = await setup(t);
+  const dir = path.join(root, 'Big');
+  fs.mkdirSync(dir);
+  const files = Array.from({ length: 2100 }, (_, i) => path.join(dir, String(i).padStart(4, '0') + '.mp3'));
+  files.forEach((f) => { fs.writeFileSync(f, 'x'); tags.db.set(f, { title: ' T ' + path.basename(f) }); });
+  library.rows = files.map((f) => ({ path: f, name: path.basename(f) }));
+  const preview = await fixRequest(port, { fix: 'title_spaces' });
+  assert.deepStrictEqual([preview.json.count, preview.json.total, preview.json.limit], [2000, 2100, 2000]);
+  const done = await fixRequest(port, { fix: 'title_spaces', apply: true });
+  assert.deepStrictEqual([done.json.fixed, done.json.left], [2000, 100]);
+  assert.strictEqual(files.filter((f) => tags.db.get(f).title === 'T ' + path.basename(f)).length, 2000);
+  const undo = await request(port, 'POST', '/api/undo', {});
+  assert.strictEqual(undo.json.restored, 2000);
+  assert.ok(files.every((f) => tags.db.get(f).title === ' T ' + path.basename(f)));
 });
