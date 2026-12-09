@@ -1,27 +1,39 @@
 {
-  "name": "media_tag_manager",
-  "version": "0.13.0",
-  "description": "Browse music on USB and NAS storage and edit tags, cover art and file names from a web interface",
-  "main": "index.js",
-  "scripts": {
-    "test": "node --test"
-  },
-  "author": "Media Tag Manager contributors",
-  "license": "MIT",
-  "engines": {
-    "node": ">=14",
-    "volumio": ">=3.0.0"
-  },
-  "volumio_info": {
-    "prettyName": "Media Tag Manager",
-    "plugin_type": "user_interface",
-    "icon": "fa-tags",
-    "boot_priority": 100,
-    "has_alsa_contribution": false,
-    "architectures": ["armhf", "amd64"],
-    "os": ["bookworm", "buster"]
-  },
-  "dependencies": {
-    "kew": "^0.7.0"
-  }
+	"name": "media_tags_manager",
+	"version": "0.13.0",
+	"description": "Browse music on USB and NAS storage and edit tags, cover art and file names from a web interface",
+	"main": "index.js",
+	"scripts": {
+		"test": "node --test"
+	},
+	"repository": {
+    "type": "git",
+    "url": "https://github.com/WheatenSudo/Volumio-media_tag_manager_classic.git"
+	},
+	"author": "WheatenSudo",
+	"license": "MIT",
+	"volumio_info": {
+		"prettyName": "media_tags_manager",
+		"plugin_type": "user_interface",
+		"os": [
+			"bookworm"
+		],
+		"icon": "fa-tags",
+		"boot_priority": 10,
+		"details": "This plugin creates a library manager within volumio, for connected Networkdrives or USB. Manager starts when the plugin in enabled.",
+		"changelog": "",
+		"architectures": [
+			"amd64",
+			"armhf"
+		]		
+	},
+	"engines": {
+		"node": ">=20.5.1 <21.0.0",
+		"volumio": ">=4.100"
+	},
+	"dependencies": {
+		"fs-extra": "^0.28.0",
+		"kew": "^0.7.0",
+		"v-conf": "^1.4.0"
+	}
 }
